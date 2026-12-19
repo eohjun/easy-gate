@@ -69,3 +69,18 @@ The initial hook rejected a test outside the TypeScript project. Include
 tests in the project. normalizeGateOption accepts Partial<GateFrameOption>,
 so the missing URL case needs no expected type error. Its runtime assertion
 is unchanged. Rechecked ESLint on src and tests plus a no-emit type check.
+
+## BRAT patch 2.0.12
+
+2026-12-19. Synchronized the manifest, package and minimum app mapping.
+Reinstalled the checkout from the lock with lifecycle scripts disabled.
+Verified direct pins, type checking, lint, production build and offline
+regressions. Root main.js matches the reviewed bundle byte for byte.
+Checked the non-empty stylesheet and manifest and loaded settings with
+a synthetic Obsidian host. GitHub publication is a separate step.
+Bun records dependency pins but no root version. Frozen install passed.
+
+The tag workflow checks the tag with or without a leading v, rebuilds
+without the tracked bundle present and compares bytes before publishing.
+Local negative controls rejected an incorrect tag and a stale bundle.
+Only one publisher should upload assets for the tag.
