@@ -79,6 +79,9 @@ export class GrokProvider extends BaseProvider {
      */
     async generateText(messages: AIMessage[], apiKey: string, options?: AIRequestOptions): Promise<AIProviderResponse> {
         const model = options?.model || this.config.defaultModel
+        if (!model.trim() || /^grok-(?:4-(?:1-)?fast|beta|2-latest)/i.test(model.trim())) {
+            return { success: false, content: '', error: 'Grok Fast retired. Review pricing and enter a current model in settings.' }
+        }
         const url = `${this.config.endpoint}/chat/completions`
 
         const requestBody: GrokRequest = {
@@ -87,7 +90,7 @@ export class GrokProvider extends BaseProvider {
                 role: msg.role,
                 content: msg.content
             })),
-            temperature: options?.temperature ?? 0.7,
+            ...(!model.startsWith('grok-4.') && { temperature: options?.temperature ?? 0.7 }),
             max_tokens: options?.maxTokens ?? 4096,
             stream: false
         }
@@ -122,6 +125,9 @@ export class GrokProvider extends BaseProvider {
 
             const generatedText = response.choices[0].message.content
 
+            if (typeof generatedText !== 'string' || !generatedText.trim()) {
+                return { success: false, content: '', error: 'No visible text generated' }
+            }
             return {
                 success: true,
                 content: generatedText,

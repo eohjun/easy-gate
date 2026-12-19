@@ -7,8 +7,13 @@ var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+var __esm = (fn, res, err) => function __init() {
+  if (err) throw err[0];
+  try {
+    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+  } catch (e) {
+    throw err = [e], e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -25,6 +30,13 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/ai/types.ts
+function loadProviderModels(saved) {
+  const models = { ...DEFAULT_AI_SETTINGS.models, ...saved };
+  if (models.gemini === "gemini-2.5-flash") models.gemini = AI_PROVIDERS.gemini.defaultModel;
+  if (models.openai === "gpt-5") models.openai = AI_PROVIDERS.openai.defaultModel;
+  if (models.claude === "claude-sonnet-4-5-20241022") models.claude = AI_PROVIDERS.claude.defaultModel;
+  return models;
+}
 var AI_PROVIDERS, DEFAULT_AI_SETTINGS, DEFAULT_CLIPPING_SETTINGS;
 var init_types = __esm({
   "src/ai/types.ts"() {
@@ -33,7 +45,7 @@ var init_types = __esm({
         id: "gemini",
         name: "Google Gemini",
         displayName: "Gemini",
-        defaultModel: "gemini-2.5-flash",
+        defaultModel: "gemini-3.5-flash-lite",
         endpoint: "https://generativelanguage.googleapis.com/v1beta",
         apiKeyPrefix: "AIza"
       },
@@ -41,21 +53,21 @@ var init_types = __esm({
         id: "grok",
         name: "xAI Grok",
         displayName: "Grok",
-        defaultModel: "grok-4-1-fast",
-        endpoint: "https://api.x.ai/v1"
+        defaultModel: "",
+        endpoint: "https://api.grok.com/v1"
       },
       claude: {
         id: "claude",
         name: "Anthropic Claude",
         displayName: "Claude",
-        defaultModel: "claude-sonnet-4-5-20241022",
+        defaultModel: "claude-sonnet-5-5",
         endpoint: "https://api.anthropic.com/v1"
       },
       openai: {
         id: "openai",
         name: "OpenAI",
         displayName: "OpenAI",
-        defaultModel: "gpt-5",
+        defaultModel: "gpt-6.1-terra",
         endpoint: "https://api.openai.com/v1",
         apiKeyPrefix: "sk-"
       },
@@ -63,7 +75,7 @@ var init_types = __esm({
         id: "glm",
         name: "Zhipu AI (GLM)",
         displayName: "GLM",
-        defaultModel: "glm-4.6",
+        defaultModel: "",
         endpoint: "https://open.bigmodel.cn/api/paas/v4"
       }
     };
@@ -71,11 +83,11 @@ var init_types = __esm({
       provider: "gemini",
       apiKeys: {},
       models: {
-        gemini: "gemini-2.5-flash",
-        grok: "grok-4-1-fast",
-        claude: "claude-sonnet-4-5-20241022",
-        openai: "gpt-5",
-        glm: "glm-4.6"
+        gemini: AI_PROVIDERS.gemini.defaultModel,
+        grok: AI_PROVIDERS.grok.defaultModel,
+        claude: AI_PROVIDERS.claude.defaultModel,
+        openai: AI_PROVIDERS.openai.defaultModel,
+        glm: AI_PROVIDERS.glm.defaultModel
       },
       useCustomModel: false,
       customModel: "",
@@ -1130,14 +1142,20 @@ var BaseProvider = class {
    * HTTP 요청 헬퍼 (Obsidian의 requestUrl 사용)
    */
   async makeRequest(_url, options, timeoutMs = 15e3) {
+    let timer;
     try {
-      const response = await Promise.race([(0, import_obsidian3.requestUrl)(options), new Promise((_, reject) => setTimeout(() => reject(new Error("Request timed out")), timeoutMs))]);
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Request timed out")), timeoutMs);
+      });
+      const response = await Promise.race([(0, import_obsidian3.requestUrl)(options), timeout]);
       return response.json;
     } catch (error) {
       if (error instanceof Error) {
         throw new Error(`API request failed: ${error.message}`);
       }
       throw error;
+    } finally {
+      if (timer !== void 0) clearTimeout(timer);
     }
   }
   /**
@@ -1166,7 +1184,7 @@ var BaseProvider = class {
         errorCode: "RATE_LIMIT"
       };
     }
-    if (errorMessage.includes("timeout") || errorMessage.includes("ETIMEDOUT")) {
+    if (/timed out|timeout/i.test(errorMessage) || errorMessage.includes("ETIMEDOUT")) {
       return {
         success: false,
         content: "",
@@ -1203,19 +1221,13 @@ var GeminiProvider = class extends BaseProvider {
    */
   async testApiKey(apiKey) {
     try {
-      const model = this.config.defaultModel;
-      const url = `${this.config.endpoint}/models/${model}:generateContent?key=${apiKey}`;
+      const url = `${this.config.endpoint}/models`;
       const response = await this.makeRequest(url, {
         url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: "Hello" }], role: "user" }]
-        })
+        method: "GET",
+        headers: { "x-goog-api-key": apiKey }
       });
-      return !response.error && !!response.candidates;
+      return Array.isArray(response.models);
     } catch (error) {
       console.error("Gemini API key test failed:", error);
       return false;
@@ -1225,17 +1237,18 @@ var GeminiProvider = class extends BaseProvider {
    * 텍스트 생성
    */
   async generateText(messages, apiKey, options) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
-    const url = `${this.config.endpoint}/models/${model}:generateContent?key=${apiKey}`;
+    if (model.trim() === "gemini-2.5-pro") {
+      return { success: false, content: "", error: "Gemini 2.5 Pro redirects at new rates. Review pricing and choose a current model." };
+    }
+    const url = `${this.config.endpoint}/models/${encodeURIComponent(model)}:generateContent`;
     const { contents, systemInstruction } = this.convertMessages(messages);
     const requestBody = {
       contents,
       generationConfig: {
-        temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7,
-        maxOutputTokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
-        topP: 0.95,
-        topK: 40
+        ...!/^gemini-[34]/.test(model) && { temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7, topP: 0.95, topK: 40 },
+        maxOutputTokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096
       }
     };
     if (systemInstruction) {
@@ -1248,7 +1261,8 @@ var GeminiProvider = class extends BaseProvider {
         url,
         method: "POST",
         headers: {
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
         },
         body: JSON.stringify(requestBody)
       });
@@ -1267,11 +1281,14 @@ var GeminiProvider = class extends BaseProvider {
           error: "No response generated"
         };
       }
-      const generatedText = response.candidates[0].content.parts.map((part) => part.text).join("");
+      const generatedText = (_d = (_c = response.candidates[0].content) == null ? void 0 : _c.parts) == null ? void 0 : _d.filter((part) => !part.thought).map((part) => part.text).join("");
+      if (typeof generatedText !== "string" || !generatedText.trim()) {
+        return { success: false, content: "", error: "No visible text generated" };
+      }
       return {
         success: true,
         content: generatedText,
-        tokensUsed: (_c = response.usageMetadata) == null ? void 0 : _c.totalTokenCount
+        tokensUsed: (_e = response.usageMetadata) == null ? void 0 : _e.totalTokenCount
       };
     } catch (error) {
       return this.handleError(error);
@@ -1330,6 +1347,9 @@ var GrokProvider = class extends BaseProvider {
   async generateText(messages, apiKey, options) {
     var _a, _b, _c;
     const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
+    if (!model.trim() || /^grok-(?:4-(?:1-)?fast|beta|2-latest)/i.test(model.trim())) {
+      return { success: false, content: "", error: "Grok Fast retired. Review pricing and enter a current model in settings." };
+    }
     const url = `${this.config.endpoint}/chat/completions`;
     const requestBody = {
       model,
@@ -1337,7 +1357,7 @@ var GrokProvider = class extends BaseProvider {
         role: msg.role,
         content: msg.content
       })),
-      temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7,
+      ...!model.startsWith("grok-4.") && { temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7 },
       max_tokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
       stream: false
     };
@@ -1367,6 +1387,9 @@ var GrokProvider = class extends BaseProvider {
         };
       }
       const generatedText = response.choices[0].message.content;
+      if (typeof generatedText !== "string" || !generatedText.trim()) {
+        return { success: false, content: "", error: "No visible text generated" };
+      }
       return {
         success: true,
         content: generatedText,
@@ -1391,22 +1414,13 @@ var ClaudeProvider = class extends BaseProvider {
    */
   async testApiKey(apiKey) {
     try {
-      const url = `${this.config.endpoint}/messages`;
+      const url = `${this.config.endpoint}/models`;
       const response = await this.makeRequest(url, {
         url,
-        method: "POST",
-        headers: {
-          "x-api-key": apiKey,
-          "anthropic-version": this.API_VERSION,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          model: this.config.defaultModel,
-          messages: [{ role: "user", content: "Hello" }],
-          max_tokens: 10
-        })
+        method: "GET",
+        headers: { "x-api-key": apiKey, "anthropic-version": this.API_VERSION }
       });
-      return !response.error && !!response.content;
+      return Array.isArray(response.data);
     } catch (error) {
       console.error("Claude API key test failed:", error);
       return false;
@@ -1424,7 +1438,7 @@ var ClaudeProvider = class extends BaseProvider {
       model,
       messages: claudeMessages,
       max_tokens: (_a = options == null ? void 0 : options.maxTokens) != null ? _a : 4096,
-      temperature: (_b = options == null ? void 0 : options.temperature) != null ? _b : 0.7
+      ...model === "claude-sonnet-5-5" ? { thinking: { type: "between_tools" }, output_config: { effort: "low" } } : model === "claude-haiku-5-5" ? { thinking: { type: "disabled" } } : { temperature: (_b = options == null ? void 0 : options.temperature) != null ? _b : 0.7 }
     };
     if (systemPrompt) {
       requestBody.system = systemPrompt;
@@ -1456,6 +1470,9 @@ var ClaudeProvider = class extends BaseProvider {
         };
       }
       const generatedText = response.content.filter((block) => block.type === "text").map((block) => block.text).join("");
+      if (typeof generatedText !== "string" || !generatedText.trim()) {
+        return { success: false, content: "", error: "No visible text generated" };
+      }
       return {
         success: true,
         content: generatedText,
@@ -1516,15 +1533,105 @@ var OpenAIProvider = class extends BaseProvider {
    * 텍스트 생성
    */
   async generateText(messages, apiKey, options) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
     const url = `${this.config.endpoint}/chat/completions`;
+    if (model === "gpt-6.1-terra" && new TextEncoder().encode(JSON.stringify(messages)).length > 26e4) {
+      return { success: false, content: "", error: "Shorten the input to avoid long-context pricing." };
+    }
     const requestBody = {
       model,
       messages: messages.map((msg) => ({
         role: msg.role,
         content: msg.content
       })),
+      .../^gpt-[56](?:[.-]|$)/.test(model) ? { max_completion_tokens: (_a = options == null ? void 0 : options.maxTokens) != null ? _a : 4096, .../^gpt-6/.test(model) && { reasoning_effort: "none" } } : { temperature: (_b = options == null ? void 0 : options.temperature) != null ? _b : 0.7, max_tokens: (_c = options == null ? void 0 : options.maxTokens) != null ? _c : 4096 },
+      stream: false
+    };
+    try {
+      const response = await this.makeRequest(url, {
+        url,
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(requestBody)
+      });
+      if (response.error) {
+        return {
+          success: false,
+          content: "",
+          error: response.error.message,
+          errorCode: response.error.code
+        };
+      }
+      if (!response.choices || response.choices.length === 0) {
+        return {
+          success: false,
+          content: "",
+          error: "No response generated"
+        };
+      }
+      const generatedText = response.choices[0].message.content;
+      if (typeof generatedText !== "string" || !generatedText.trim()) {
+        return { success: false, content: "", error: "No visible text generated" };
+      }
+      return {
+        success: true,
+        content: generatedText,
+        tokensUsed: (_d = response.usage) == null ? void 0 : _d.total_tokens
+      };
+    } catch (error) {
+      return this.handleError(error);
+    }
+  }
+};
+
+// src/ai/providers/GLMProvider.ts
+var GLMProvider = class extends BaseProvider {
+  constructor() {
+    super(...arguments);
+    this.id = "glm";
+    this.name = "Zhipu AI (GLM)";
+  }
+  async testApiKey(apiKey) {
+    try {
+      const url = `${this.config.endpoint}/chat/completions`;
+      const response = await this.makeRequest(url, {
+        url,
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          model: "glm-4.7-flash",
+          messages: [{ role: "user", content: "Hello" }],
+          max_tokens: 10
+        })
+      });
+      return !response.error && !!response.choices;
+    } catch (error) {
+      console.error("GLM API key test failed:", error);
+      return false;
+    }
+  }
+  /**
+   * 텍스트 생성
+   */
+  async generateText(messages, apiKey, options) {
+    var _a, _b, _c;
+    const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
+    const url = `${this.config.endpoint}/chat/completions`;
+    if (!model.trim()) return { success: false, content: "", error: "Review GLM pricing and enter a model in settings." };
+    const requestBody = {
+      model,
+      messages: messages.map((msg) => ({
+        role: msg.role,
+        content: msg.content
+      })),
+      ...model === "glm-4.7" && { thinking: { type: "disabled" } },
       temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7,
       max_tokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
       stream: false
@@ -1555,128 +1662,9 @@ var OpenAIProvider = class extends BaseProvider {
         };
       }
       const generatedText = response.choices[0].message.content;
-      return {
-        success: true,
-        content: generatedText,
-        tokensUsed: (_c = response.usage) == null ? void 0 : _c.total_tokens
-      };
-    } catch (error) {
-      return this.handleError(error);
-    }
-  }
-};
-
-// src/ai/providers/GLMProvider.ts
-var GLMProvider = class extends BaseProvider {
-  constructor() {
-    super(...arguments);
-    this.id = "glm";
-    this.name = "Zhipu AI (GLM)";
-  }
-  /**
-   * JWT 토큰 생성 (GLM API 인증용)
-   * GLM API는 API 키를 JWT 토큰으로 변환하여 사용
-   */
-  generateToken(apiKey) {
-    if (apiKey.includes(".")) {
-      return apiKey;
-    }
-    const [id, secret] = apiKey.split(":");
-    if (!id || !secret) {
-      return apiKey;
-    }
-    const header = this.base64UrlEncode(
-      JSON.stringify({
-        alg: "HS256",
-        sign_type: "SIGN"
-      })
-    );
-    const now = Math.floor(Date.now() / 1e3);
-    const payload = this.base64UrlEncode(
-      JSON.stringify({
-        api_key: id,
-        exp: now + 3600,
-        // 1시간 유효
-        timestamp: now * 1e3
-      })
-    );
-    const signature = this.base64UrlEncode(secret);
-    return `${header}.${payload}.${signature}`;
-  }
-  base64UrlEncode(str) {
-    const base64 = btoa(unescape(encodeURIComponent(str)));
-    return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  }
-  /**
-   * API 키 유효성 테스트
-   */
-  async testApiKey(apiKey) {
-    try {
-      const url = `${this.config.endpoint}/chat/completions`;
-      const token = this.generateToken(apiKey);
-      const response = await this.makeRequest(url, {
-        url,
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          model: this.config.defaultModel,
-          messages: [{ role: "user", content: "Hello" }],
-          max_tokens: 10
-        })
-      });
-      return !response.error && !!response.choices;
-    } catch (error) {
-      console.error("GLM API key test failed:", error);
-      return false;
-    }
-  }
-  /**
-   * 텍스트 생성
-   */
-  async generateText(messages, apiKey, options) {
-    var _a, _b, _c;
-    const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
-    const url = `${this.config.endpoint}/chat/completions`;
-    const token = this.generateToken(apiKey);
-    const requestBody = {
-      model,
-      messages: messages.map((msg) => ({
-        role: msg.role,
-        content: msg.content
-      })),
-      temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7,
-      max_tokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
-      stream: false
-    };
-    try {
-      const response = await this.makeRequest(url, {
-        url,
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(requestBody)
-      });
-      if (response.error) {
-        return {
-          success: false,
-          content: "",
-          error: response.error.message,
-          errorCode: response.error.code
-        };
+      if (typeof generatedText !== "string" || !generatedText.trim()) {
+        return { success: false, content: "", error: "No visible text generated" };
       }
-      if (!response.choices || response.choices.length === 0) {
-        return {
-          success: false,
-          content: "",
-          error: "No response generated"
-        };
-      }
-      const generatedText = response.choices[0].message.content;
       return {
         success: true,
         content: generatedText,
@@ -1761,7 +1749,7 @@ var AIService = class {
     }
     try {
       const isValid = await provider.testApiKey(apiKey);
-      return { success: isValid, error: isValid ? void 0 : "Invalid API key" };
+      return { success: isValid, error: isValid ? void 0 : "Could not verify this key. Check model access and connectivity." };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown error";
       return { success: false, error: errorMessage };
@@ -2011,8 +1999,9 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
       const hasApiKey = savedApiKey && savedApiKey.trim().length > 0;
       const currentModel = this.plugin.settings.ai.models[providerId];
       const statusIcon = hasApiKey ? "\u{1F7E2}" : "\u26AA";
-      const statusText = hasApiKey ? "\uC5F0\uACB0\uB428" : "\uBBF8\uC124\uC815";
-      const settingEl = new import_obsidian4.Setting(containerEl).setName(`${statusIcon} ${providerConfig.displayName}`).setDesc(`\uC0C1\uD0DC: ${statusText} | \uBAA8\uB378: ${currentModel}`);
+      const statusText = hasApiKey ? "\uD0A4 \uC800\uC7A5\uB428" : "\uBBF8\uC124\uC815";
+      const hint = providerId === "grok" ? "\uC694\uAE08 \uD655\uC778 \uD6C4 \uC9C1\uC811 \uC785\uB825 (\uC608: grok-4.7)" : providerId === "glm" ? "\uC694\uAE08 \uD655\uC778 \uD6C4 \uC9C1\uC811 \uC785\uB825 (\uC608: glm-4.7)" : "";
+      const settingEl = new import_obsidian4.Setting(containerEl).setName(`${statusIcon} ${providerConfig.displayName}`).setDesc(`\uC0C1\uD0DC: ${statusText} | \uBAA8\uB378: ${currentModel || "\uC120\uD0DD \uD544\uC694"} ${hint}`);
       let tempApiKey = "";
       settingEl.addText((text) => {
         text.setPlaceholder("API \uD0A4 \uC785\uB825...");
@@ -2106,7 +2095,7 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
       } else {
         for (const providerId of configuredProviders) {
           const config = AI_PROVIDERS[providerId];
-          dropdown.addOption(providerId, `${config.displayName} (${this.plugin.settings.ai.models[providerId]})`);
+          dropdown.addOption(providerId, `${config.displayName} (${this.plugin.settings.ai.models[providerId] || "\uBAA8\uB378 \uC120\uD0DD \uD544\uC694"})`);
         }
         if (configuredProviders.includes(this.plugin.settings.ai.provider)) {
           dropdown.setValue(this.plugin.settings.ai.provider);
@@ -3687,6 +3676,11 @@ var ProcessModal = class extends import_obsidian12.Modal {
             font-weight: 600;
         `;
     retryBtn.onclick = () => {
+      var _a, _b, _c;
+      retryBtn.disabled = true;
+      (_a = this.styleEl) == null ? void 0 : _a.remove();
+      (_b = this.resultEl) == null ? void 0 : _b.remove();
+      (_c = this.actionsEl) == null ? void 0 : _c.remove();
       this.state = "preparing";
       this.resultContent = "";
       this.errorMessage = "";
@@ -3700,6 +3694,7 @@ var ProcessModal = class extends import_obsidian12.Modal {
    * AI 처리 시작
    */
   async startProcessing() {
+    var _a;
     this.startTime = Date.now();
     this.state = "preparing";
     this.updateStatus();
@@ -3715,6 +3710,9 @@ var ProcessModal = class extends import_obsidian12.Modal {
       this.updateProgress(30);
       this.updateProgress(50);
       const response = await aiService.generateTextWithProvider(this.config.provider, [{ role: "user", content: prompt2 }], { temperature: 0.7, maxTokens: 4e3 });
+      if (!response.success || !((_a = response.content) == null ? void 0 : _a.trim())) {
+        throw new Error(response.error || "AI \uC751\uB2F5\uC744 \uBC1B\uC9C0 \uBABB\uD588\uC2B5\uB2C8\uB2E4.");
+      }
       const fullContent = response.content;
       this.resultContent = fullContent;
       await this.updateResult(fullContent);
@@ -3750,7 +3748,7 @@ var ProcessModal = class extends import_obsidian12.Modal {
       }
     }
     const content = this.clipData.content;
-    let finalPrompt = basePrompt.replace("{content}", content);
+    let finalPrompt = basePrompt.replace("{content}", () => content);
     if (this.config.includeMetadata) {
       const metadata = `
 ## \uD398\uC774\uC9C0 \uC815\uBCF4
@@ -6200,6 +6198,8 @@ var Alias = class extends NodeBase {
    * instance of the `source` anchor before this node.
    */
   resolve(doc, ctx) {
+    if ((ctx == null ? void 0 : ctx.maxAliasCount) === 0)
+      throw new ReferenceError("Alias resolution is disabled");
     let nodes;
     if (ctx == null ? void 0 : ctx.aliasResolveCache) {
       nodes = ctx.aliasResolveCache;
@@ -6221,36 +6221,38 @@ var Alias = class extends NodeBase {
       if (node.anchor === this.source)
         found = node;
     }
+    if (found && ctx) {
+      const { anchors, doc: doc2, maxAliasCount } = ctx;
+      let data = anchors.get(found);
+      if (!data) {
+        toJS(found, null, ctx);
+        data = anchors.get(found);
+      }
+      if ((data == null ? void 0 : data.res) === void 0) {
+        const msg = "This should not happen: Alias anchor was not resolved?";
+        throw new ReferenceError(msg);
+      }
+      if (maxAliasCount >= 0) {
+        data.count += 1;
+        if (data.aliasCount === 0)
+          data.aliasCount = getAliasCount(doc2, found, anchors);
+        if (data.count * data.aliasCount > maxAliasCount) {
+          const msg = "Excessive alias count indicates a resource exhaustion attack";
+          throw new ReferenceError(msg);
+        }
+      }
+    }
     return found;
   }
   toJSON(_arg, ctx) {
     if (!ctx)
       return { source: this.source };
-    const { anchors, doc, maxAliasCount } = ctx;
-    const source = this.resolve(doc, ctx);
+    const source = this.resolve(ctx.doc, ctx);
     if (!source) {
       const msg = `Unresolved alias (the anchor must be set before the alias): ${this.source}`;
       throw new ReferenceError(msg);
     }
-    let data = anchors.get(source);
-    if (!data) {
-      toJS(source, null, ctx);
-      data = anchors.get(source);
-    }
-    if ((data == null ? void 0 : data.res) === void 0) {
-      const msg = "This should not happen: Alias anchor was not resolved?";
-      throw new ReferenceError(msg);
-    }
-    if (maxAliasCount >= 0) {
-      data.count += 1;
-      if (data.aliasCount === 0)
-        data.aliasCount = getAliasCount(doc, source, anchors);
-      if (data.count * data.aliasCount > maxAliasCount) {
-        const msg = "Excessive alias count indicates a resource exhaustion attack";
-        throw new ReferenceError(msg);
-      }
-    }
-    return data.res;
+    return ctx.anchors.get(source).res;
   }
   toString(ctx, _onComment, _onChompKeep) {
     const src = `*${this.source}`;
@@ -6942,6 +6944,7 @@ function createStringifyContext(doc, options) {
     nullStr: "null",
     simpleKeys: false,
     singleQuote: null,
+    trailingComma: false,
     trueStr: "true",
     verifyAliasOrder: true
   }, doc.schema.toStringOptions, options);
@@ -7187,18 +7190,18 @@ var merge = {
 };
 var isMergeKey = (ctx, key) => (merge.identify(key) || isScalar(key) && (!key.type || key.type === Scalar.PLAIN) && merge.identify(key.value)) && (ctx == null ? void 0 : ctx.doc.schema.tags.some((tag) => tag.tag === merge.tag && tag.default));
 function addMergeToJSMap(ctx, map2, value) {
-  value = ctx && isAlias(value) ? value.resolve(ctx.doc) : value;
-  if (isSeq(value))
-    for (const it of value.items)
+  const source = resolveAliasValue(ctx, value);
+  if (isSeq(source))
+    for (const it of source.items)
       mergeValue(ctx, map2, it);
-  else if (Array.isArray(value))
-    for (const it of value)
+  else if (Array.isArray(source))
+    for (const it of source)
       mergeValue(ctx, map2, it);
   else
-    mergeValue(ctx, map2, value);
+    mergeValue(ctx, map2, source);
 }
 function mergeValue(ctx, map2, value) {
-  const source = ctx && isAlias(value) ? value.resolve(ctx.doc) : value;
+  const source = resolveAliasValue(ctx, value);
   if (!isMap(source))
     throw new Error("Merge sources must be maps or map aliases");
   const srcMap = source.toJSON(null, ctx, Map);
@@ -7218,6 +7221,9 @@ function mergeValue(ctx, map2, value) {
     }
   }
   return map2;
+}
+function resolveAliasValue(ctx, value) {
+  return ctx && isAlias(value) ? value.resolve(ctx.doc, ctx) : value;
 }
 
 // node_modules/yaml/browser/dist/nodes/addPairToJSMap.js
@@ -7400,12 +7406,19 @@ function stringifyFlowCollection({ items }, ctx, { flowChars, itemIndent }) {
     if (comment)
       reqNewline = true;
     let str = stringify(item, itemCtx, () => comment = null);
-    if (i < items.length - 1)
+    reqNewline || (reqNewline = lines.length > linesAtValue || str.includes("\n"));
+    if (i < items.length - 1) {
       str += ",";
+    } else if (ctx.options.trailingComma) {
+      if (ctx.options.lineWidth > 0) {
+        reqNewline || (reqNewline = lines.reduce((sum, line) => sum + line.length + 2, 2) + (str.length + 2) > ctx.options.lineWidth);
+      }
+      if (reqNewline) {
+        str += ",";
+      }
+    }
     if (comment)
       str += lineComment(str, itemIndent, commentString(comment));
-    if (!reqNewline && (lines.length > linesAtValue || str.includes("\n")))
-      reqNewline = true;
     lines.push(str);
     linesAtValue = lines.length;
   }
@@ -7751,7 +7764,7 @@ function stringifyNumber({ format, minFractionDigits, tag, value }) {
   if (!isFinite(num))
     return isNaN(num) ? ".nan" : num < 0 ? "-.inf" : ".inf";
   let n = Object.is(value, -0) ? "-0" : JSON.stringify(value);
-  if (!format && minFractionDigits && (!tag || tag === "tag:yaml.org,2002:float") && /^\d/.test(n)) {
+  if (!format && minFractionDigits && (!tag || tag === "tag:yaml.org,2002:float") && /^-?\d/.test(n) && !n.includes("e")) {
     let i = n.indexOf(".");
     if (i < 0) {
       i = n.length;
@@ -9760,38 +9773,39 @@ function plainValue(source, onError) {
   }
   if (badChar)
     onError(0, "BAD_SCALAR_START", `Plain value cannot start with ${badChar}`);
-  return foldLines(source);
+  return unfoldLines(source);
 }
 function singleQuotedValue(source, onError) {
   if (source[source.length - 1] !== "'" || source.length === 1)
     onError(source.length, "MISSING_CHAR", "Missing closing 'quote");
-  return foldLines(source.slice(1, -1)).replace(/''/g, "'");
+  return unfoldLines(source.slice(1, -1)).replace(/''/g, "'");
 }
-function foldLines(source) {
+function unfoldLines(source) {
   var _a;
-  let first, line;
-  try {
-    first = new RegExp("(.*?)(?<![ 	])[ 	]*\r?\n", "sy");
-    line = new RegExp("[ 	]*(.*?)(?:(?<![ 	])[ 	]*)?\r?\n", "sy");
-  } catch (e) {
-    first = /(.*?)[ \t]*\r?\n/sy;
-    line = /[ \t]*(.*?)[ \t]*\r?\n/sy;
-  }
-  let match = first.exec(source);
+  const line = /(.*?)\r?\n/sy;
+  let match = line.exec(source);
   if (!match)
     return source;
-  let res = match[1];
+  let trimEnd, trimBoth;
+  try {
+    trimEnd = new RegExp("(?<![ 	])[ 	]+$");
+    trimBoth = new RegExp("^[ 	]+|(?<![ 	])[ 	]+$", "g");
+  } catch (e) {
+    trimEnd = /[ \t]+$/;
+    trimBoth = /^[ \t]+|[ \t]+$/g;
+  }
+  let res = match[1].replace(trimEnd, "");
   let sep = " ";
-  let pos = first.lastIndex;
-  line.lastIndex = pos;
+  let pos = line.lastIndex;
   while (match = line.exec(source)) {
-    if (match[1] === "") {
+    const lm = match[1].replace(trimBoth, "");
+    if (lm === "") {
       if (sep === "\n")
         res += sep;
       else
         sep = "\n";
     } else {
-      res += sep + match[1];
+      res += sep + lm;
       sep = " ";
     }
     pos = line.lastIndex;
@@ -9825,7 +9839,7 @@ function doubleQuotedValue(source, onError) {
         while (next === " " || next === "	")
           next = source[++i + 1];
       } else if (next === "x" || next === "u" || next === "U") {
-        const length = { x: 2, u: 4, U: 8 }[next];
+        const length = next === "x" ? 2 : next === "u" ? 4 : 8;
         res += parseCharCode(source, i + 1, length, onError);
         i += length;
       } else {
@@ -9900,12 +9914,13 @@ function parseCharCode(source, offset, length, onError) {
   const cc = source.substr(offset, length);
   const ok = cc.length === length && /^[0-9a-fA-F]+$/.test(cc);
   const code = ok ? parseInt(cc, 16) : NaN;
-  if (isNaN(code)) {
+  try {
+    return String.fromCodePoint(code);
+  } catch (e) {
     const raw = source.substr(offset - 2, length + 2);
     onError(offset - 2, "BAD_DQ_ESCAPE", `Invalid escape sequence ${raw}`);
     return raw;
   }
-  return String.fromCodePoint(code);
 }
 
 // node_modules/yaml/browser/dist/compose/compose-scalar.js
@@ -10035,17 +10050,22 @@ function composeNode(ctx, token, props, onError) {
     case "block-map":
     case "block-seq":
     case "flow-collection":
-      node = composeCollection(CN, ctx, token, props, onError);
-      if (anchor)
-        node.anchor = anchor.source.substring(1);
+      try {
+        node = composeCollection(CN, ctx, token, props, onError);
+        if (anchor)
+          node.anchor = anchor.source.substring(1);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        onError(token, "RESOURCE_EXHAUSTION", message);
+      }
       break;
     default: {
       const message = token.type === "error" ? token.message : `Unsupported token (type: ${token.type})`;
       onError(token, "UNEXPECTED_TOKEN", message);
-      node = composeEmptyNode(ctx, token.offset, void 0, null, props, onError);
       isSrcToken = false;
     }
   }
+  node != null ? node : node = composeEmptyNode(ctx, token.offset, void 0, null, props, onError);
   if (anchor && node.anchor === "")
     onError(anchor, "BAD_ALIAS", "Anchor cannot be an empty string");
   if (atKey && ctx.options.stringKeys && (!isScalar(node) || typeof node.value !== "string" || node.tag && node.tag !== "tag:yaml.org,2002:str")) {
@@ -10207,8 +10227,10 @@ ${cb}` : comment;
       }
     }
     if (afterDoc) {
-      Array.prototype.push.apply(doc.errors, this.errors);
-      Array.prototype.push.apply(doc.warnings, this.warnings);
+      for (let i = 0; i < this.errors.length; ++i)
+        doc.errors.push(this.errors[i]);
+      for (let i = 0; i < this.warnings.length; ++i)
+        doc.warnings.push(this.warnings[i]);
     } else {
       doc.errors = this.errors;
       doc.warnings = this.warnings;
@@ -10644,7 +10666,7 @@ var Lexer = class {
       const n = (yield* this.pushCount(1)) + (yield* this.pushSpaces(true));
       this.indentNext = this.indentValue + 1;
       this.indentValue += n;
-      return yield* this.parseBlockStart();
+      return "block-start";
     }
     return "doc";
   }
@@ -10943,28 +10965,38 @@ var Lexer = class {
     return 0;
   }
   *pushIndicators() {
-    switch (this.charAt(0)) {
-      case "!":
-        return (yield* this.pushTag()) + (yield* this.pushSpaces(true)) + (yield* this.pushIndicators());
-      case "&":
-        return (yield* this.pushUntil(isNotAnchorChar)) + (yield* this.pushSpaces(true)) + (yield* this.pushIndicators());
-      case "-":
-      // this is an error
-      case "?":
-      // this is an error outside flow collections
-      case ":": {
-        const inFlow = this.flowLevel > 0;
-        const ch1 = this.charAt(1);
-        if (isEmpty(ch1) || inFlow && flowIndicatorChars.has(ch1)) {
-          if (!inFlow)
-            this.indentNext = this.indentValue + 1;
-          else if (this.flowKey)
-            this.flowKey = false;
-          return (yield* this.pushCount(1)) + (yield* this.pushSpaces(true)) + (yield* this.pushIndicators());
+    let n = 0;
+    loop: while (true) {
+      switch (this.charAt(0)) {
+        case "!":
+          n += yield* this.pushTag();
+          n += yield* this.pushSpaces(true);
+          continue loop;
+        case "&":
+          n += yield* this.pushUntil(isNotAnchorChar);
+          n += yield* this.pushSpaces(true);
+          continue loop;
+        case "-":
+        // this is an error
+        case "?":
+        // this is an error outside flow collections
+        case ":": {
+          const inFlow = this.flowLevel > 0;
+          const ch1 = this.charAt(1);
+          if (isEmpty(ch1) || inFlow && flowIndicatorChars.has(ch1)) {
+            if (!inFlow)
+              this.indentNext = this.indentValue + 1;
+            else if (this.flowKey)
+              this.flowKey = false;
+            n += yield* this.pushCount(1);
+            n += yield* this.pushSpaces(true);
+            continue loop;
+          }
         }
       }
+      break loop;
     }
-    return 0;
+    return n;
   }
   *pushTag() {
     if (this.charAt(1) === "<") {
@@ -11110,6 +11142,13 @@ function getFirstKeyStartProps(prev) {
   }
   return prev.splice(i, prev.length);
 }
+function arrayPushArray(target, source) {
+  if (source.length < 1e5)
+    Array.prototype.push.apply(target, source);
+  else
+    for (let i = 0; i < source.length; ++i)
+      target.push(source[i]);
+}
 function fixFlowSeqItems(fc) {
   if (fc.start.type === "flow-seq-start") {
     for (const it of fc.items) {
@@ -11119,11 +11158,11 @@ function fixFlowSeqItems(fc) {
         delete it.key;
         if (isFlowToken(it.value)) {
           if (it.value.end)
-            Array.prototype.push.apply(it.value.end, it.sep);
+            arrayPushArray(it.value.end, it.sep);
           else
             it.value.end = it.sep;
         } else
-          Array.prototype.push.apply(it.start, it.sep);
+          arrayPushArray(it.start, it.sep);
         delete it.sep;
       }
     }
@@ -11477,7 +11516,7 @@ var Parser = class {
             const prev = map2.items[map2.items.length - 2];
             const end = (_a = prev == null ? void 0 : prev.value) == null ? void 0 : _a.end;
             if (Array.isArray(end)) {
-              Array.prototype.push.apply(end, it.start);
+              arrayPushArray(end, it.start);
               end.push(this.sourceToken);
               map2.items.pop();
               return;
@@ -11666,7 +11705,7 @@ var Parser = class {
             const prev = seq2.items[seq2.items.length - 2];
             const end = (_a = prev == null ? void 0 : prev.value) == null ? void 0 : _a.end;
             if (Array.isArray(end)) {
-              Array.prototype.push.apply(end, it.start);
+              arrayPushArray(end, it.start);
               end.push(this.sourceToken);
               seq2.items.pop();
               return;
@@ -12275,10 +12314,7 @@ var OpenGatePlugin = class extends import_obsidian22.Plugin {
       ...DEFAULT_AI_SETTINGS,
       ...(loadedData == null ? void 0 : loadedData.ai) || {}
     };
-    this.settings.ai.models = {
-      ...DEFAULT_AI_SETTINGS.models,
-      ...((_a = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _a.models) || {}
-    };
+    this.settings.ai.models = loadProviderModels((_a = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _a.models);
     this.settings.ai.apiKeys = {
       ...((_b = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _b.apiKeys) || {}
     };

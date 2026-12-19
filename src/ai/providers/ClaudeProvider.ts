@@ -19,6 +19,8 @@ interface ClaudeRequest {
     system?: string
     max_tokens: number
     temperature?: number
+    thinking?: { type: 'between_tools' | 'disabled' }
+    output_config?: { effort: 'low' }
 }
 
 interface ClaudeResponse {
@@ -53,24 +55,13 @@ export class ClaudeProvider extends BaseProvider {
      */
     async testApiKey(apiKey: string): Promise<boolean> {
         try {
-            const url = `${this.config.endpoint}/messages`
-
-            const response = await this.makeRequest<ClaudeResponse>(url, {
+            const url = `${this.config.endpoint}/models`
+            const response = await this.makeRequest<{ data?: unknown[] }>(url, {
                 url,
-                method: 'POST',
-                headers: {
-                    'x-api-key': apiKey,
-                    'anthropic-version': this.API_VERSION,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    model: this.config.defaultModel,
-                    messages: [{ role: 'user', content: 'Hello' }],
-                    max_tokens: 10
-                } as ClaudeRequest)
+                method: 'GET',
+                headers: { 'x-api-key': apiKey, 'anthropic-version': this.API_VERSION }
             })
-
-            return !response.error && !!response.content
+            return Array.isArray(response.data)
         } catch (error) {
             console.error('Claude API key test failed:', error)
             return false
@@ -91,7 +82,11 @@ export class ClaudeProvider extends BaseProvider {
             model,
             messages: claudeMessages,
             max_tokens: options?.maxTokens ?? 4096,
-            temperature: options?.temperature ?? 0.7
+            ...(model === 'claude-sonnet-5-5'
+                ? { thinking: { type: 'between_tools' }, output_config: { effort: 'low' } }
+                : model === 'claude-haiku-5-5'
+                    ? { thinking: { type: 'disabled' } }
+                    : { temperature: options?.temperature ?? 0.7 })
         }
 
         // 시스템 프롬프트 추가
@@ -133,6 +128,9 @@ export class ClaudeProvider extends BaseProvider {
                 .map((block) => block.text)
                 .join('')
 
+            if (typeof generatedText !== 'string' || !generatedText.trim()) {
+                return { success: false, content: '', error: 'No visible text generated' }
+            }
             return {
                 success: true,
                 content: generatedText,

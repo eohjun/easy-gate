@@ -15,7 +15,7 @@ import { setupInsertLinkMenu } from './fns/setupInsertLinkMenu'
 import { PluginSetting, DEFAULT_PLUGIN_SETTINGS } from './types'
 import { GateFrameOption, GateFrameOptionType } from './GateOptions'
 import { initializeAIService, updateAIServiceSettings } from './ai'
-import { DEFAULT_AI_SETTINGS, DEFAULT_CLIPPING_SETTINGS } from './ai/types'
+import { loadProviderModels, DEFAULT_AI_SETTINGS, DEFAULT_CLIPPING_SETTINGS } from './ai/types'
 
 const DEFAULT_SETTINGS: PluginSetting = {
     uuid: '',
@@ -214,10 +214,7 @@ export default class OpenGatePlugin extends Plugin {
         }
 
         // AI 모델 설정 병합
-        this.settings.ai.models = {
-            ...DEFAULT_AI_SETTINGS.models,
-            ...(loadedData?.ai?.models || {})
-        }
+        this.settings.ai.models = loadProviderModels(loadedData?.ai?.models)
 
         // API 키 설정 병합
         this.settings.ai.apiKeys = {

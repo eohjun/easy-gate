@@ -99,7 +99,7 @@ export class AIService {
 
         try {
             const isValid = await provider.testApiKey(apiKey)
-            return { success: isValid, error: isValid ? undefined : 'Invalid API key' }
+            return { success: isValid, error: isValid ? undefined : 'Could not verify this key. Check model access and connectivity.' }
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : 'Unknown error'
             return { success: false, error: errorMessage }

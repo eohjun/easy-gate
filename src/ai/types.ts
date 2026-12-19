@@ -24,7 +24,7 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> = {
         id: 'gemini',
         name: 'Google Gemini',
         displayName: 'Gemini',
-        defaultModel: 'gemini-2.5-flash',
+        defaultModel: 'gemini-3.5-flash-lite',
         endpoint: 'https://generativelanguage.googleapis.com/v1beta',
         apiKeyPrefix: 'AIza'
     },
@@ -32,21 +32,21 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> = {
         id: 'grok',
         name: 'xAI Grok',
         displayName: 'Grok',
-        defaultModel: 'grok-4-1-fast',
-        endpoint: 'https://api.x.ai/v1'
+        defaultModel: '',
+        endpoint: 'https://api.grok.com/v1'
     },
     claude: {
         id: 'claude',
         name: 'Anthropic Claude',
         displayName: 'Claude',
-        defaultModel: 'claude-sonnet-4-5-20241022',
+        defaultModel: 'claude-sonnet-5-5',
         endpoint: 'https://api.anthropic.com/v1'
     },
     openai: {
         id: 'openai',
         name: 'OpenAI',
         displayName: 'OpenAI',
-        defaultModel: 'gpt-5',
+        defaultModel: 'gpt-6.1-terra',
         endpoint: 'https://api.openai.com/v1',
         apiKeyPrefix: 'sk-'
     },
@@ -54,7 +54,7 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> = {
         id: 'glm',
         name: 'Zhipu AI (GLM)',
         displayName: 'GLM',
-        defaultModel: 'glm-4.6',
+        defaultModel: '',
         endpoint: 'https://open.bigmodel.cn/api/paas/v4'
     }
 }
@@ -80,11 +80,11 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
     provider: 'gemini',
     apiKeys: {},
     models: {
-        gemini: 'gemini-2.5-flash',
-        grok: 'grok-4-1-fast',
-        claude: 'claude-sonnet-4-5-20241022',
-        openai: 'gpt-5',
-        glm: 'glm-4.6'
+        gemini: AI_PROVIDERS.gemini.defaultModel,
+        grok: AI_PROVIDERS.grok.defaultModel,
+        claude: AI_PROVIDERS.claude.defaultModel,
+        openai: AI_PROVIDERS.openai.defaultModel,
+        glm: AI_PROVIDERS.glm.defaultModel
     },
     useCustomModel: false,
     customModel: '',
@@ -367,4 +367,12 @@ export interface MultiSourceAnalysisResult {
         model: string
         provider: AIProviderType
     }
+}
+
+export function loadProviderModels(saved?: Partial<AISettings['models']>): AISettings['models'] {
+    const models = { ...DEFAULT_AI_SETTINGS.models, ...saved }
+    if (models.gemini === 'gemini-2.5-flash') models.gemini = AI_PROVIDERS.gemini.defaultModel
+    if (models.openai === 'gpt-5') models.openai = AI_PROVIDERS.openai.defaultModel
+    if (models.claude === 'claude-sonnet-4-5-20241022') models.claude = AI_PROVIDERS.claude.defaultModel
+    return models
 }

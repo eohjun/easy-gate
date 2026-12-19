@@ -29,7 +29,7 @@ interface GeminiRequest {
 interface GeminiResponse {
     candidates?: {
         content: {
-            parts: { text: string }[]
+            parts: { text?: string; thought?: boolean }[]
             role: string
         }
         finishReason: string
@@ -55,22 +55,13 @@ export class GeminiProvider extends BaseProvider {
      */
     async testApiKey(apiKey: string): Promise<boolean> {
         try {
-            const model = this.config.defaultModel
-            const url = `${this.config.endpoint}/models/${model}:generateContent?key=${apiKey}`
-
-            const response = await this.makeRequest<GeminiResponse>(url, {
+            const url = `${this.config.endpoint}/models`
+            const response = await this.makeRequest<{ models?: unknown[] }>(url, {
                 url,
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    contents: [{ parts: [{ text: 'Hello' }], role: 'user' }]
-                } as GeminiRequest)
+                method: 'GET',
+                headers: { 'x-goog-api-key': apiKey }
             })
-
-            // 에러가 없거나 candidates가 있으면 성공
-            return !response.error && !!response.candidates
+            return Array.isArray(response.models)
         } catch (error) {
             console.error('Gemini API key test failed:', error)
             return false
@@ -82,7 +73,10 @@ export class GeminiProvider extends BaseProvider {
      */
     async generateText(messages: AIMessage[], apiKey: string, options?: AIRequestOptions): Promise<AIProviderResponse> {
         const model = options?.model || this.config.defaultModel
-        const url = `${this.config.endpoint}/models/${model}:generateContent?key=${apiKey}`
+        if (model.trim() === 'gemini-2.5-pro') {
+            return { success: false, content: '', error: 'Gemini 2.5 Pro redirects at new rates. Review pricing and choose a current model.' }
+        }
+        const url = `${this.config.endpoint}/models/${encodeURIComponent(model)}:generateContent`
 
         // Gemini 형식으로 메시지 변환
         const { contents, systemInstruction } = this.convertMessages(messages)
@@ -90,10 +84,8 @@ export class GeminiProvider extends BaseProvider {
         const requestBody: GeminiRequest = {
             contents,
             generationConfig: {
-                temperature: options?.temperature ?? 0.7,
-                maxOutputTokens: options?.maxTokens ?? 4096,
-                topP: 0.95,
-                topK: 40
+                ...(!/^gemini-[34]/.test(model) && { temperature: options?.temperature ?? 0.7, topP: 0.95, topK: 40 }),
+                maxOutputTokens: options?.maxTokens ?? 4096
             }
         }
 
@@ -109,7 +101,8 @@ export class GeminiProvider extends BaseProvider {
                 url,
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': apiKey
                 },
                 body: JSON.stringify(requestBody)
             })
@@ -131,8 +124,11 @@ export class GeminiProvider extends BaseProvider {
                 }
             }
 
-            const generatedText = response.candidates[0].content.parts.map((part) => part.text).join('')
+            const generatedText = response.candidates[0].content?.parts?.filter(part => !part.thought).map((part) => part.text).join('')
 
+            if (typeof generatedText !== 'string' || !generatedText.trim()) {
+                return { success: false, content: '', error: 'No visible text generated' }
+            }
             return {
                 success: true,
                 content: generatedText,

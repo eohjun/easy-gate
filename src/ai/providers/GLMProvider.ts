@@ -19,6 +19,7 @@ interface GLMRequest {
     messages: GLMMessage[]
     temperature?: number
     max_tokens?: number
+    thinking?: { type: 'disabled' }
     stream?: boolean
 }
 
@@ -49,70 +50,19 @@ export class GLMProvider extends BaseProvider {
     readonly id: AIProviderType = 'glm'
     readonly name = 'Zhipu AI (GLM)'
 
-    /**
-     * JWT 토큰 생성 (GLM API 인증용)
-     * GLM API는 API 키를 JWT 토큰으로 변환하여 사용
-     */
-    private generateToken(apiKey: string): string {
-        // API 키가 이미 JWT 형식이면 그대로 반환
-        if (apiKey.includes('.')) {
-            return apiKey
-        }
-
-        // API 키를 id.secret 형식으로 파싱
-        const [id, secret] = apiKey.split(':')
-        if (!id || !secret) {
-            // 파싱 실패 시 원본 키 반환 (API가 직접 처리하도록)
-            return apiKey
-        }
-
-        // 간단한 JWT 생성 (라이브러리 없이)
-        const header = this.base64UrlEncode(
-            JSON.stringify({
-                alg: 'HS256',
-                sign_type: 'SIGN'
-            })
-        )
-
-        const now = Math.floor(Date.now() / 1000)
-        const payload = this.base64UrlEncode(
-            JSON.stringify({
-                api_key: id,
-                exp: now + 3600, // 1시간 유효
-                timestamp: now * 1000
-            })
-        )
-
-        // 실제 서명은 서버에서 검증하므로 간단한 더미 서명 사용
-        // (실제 배포 시에는 적절한 JWT 라이브러리 사용 권장)
-        const signature = this.base64UrlEncode(secret)
-
-        return `${header}.${payload}.${signature}`
-    }
-
-    private base64UrlEncode(str: string): string {
-        // Base64 URL-safe 인코딩
-        const base64 = btoa(unescape(encodeURIComponent(str)))
-        return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-    }
-
-    /**
-     * API 키 유효성 테스트
-     */
     async testApiKey(apiKey: string): Promise<boolean> {
         try {
             const url = `${this.config.endpoint}/chat/completions`
-            const token = this.generateToken(apiKey)
 
             const response = await this.makeRequest<GLMResponse>(url, {
                 url,
                 method: 'POST',
                 headers: {
-                    Authorization: `Bearer ${token}`,
+                    Authorization: `Bearer ${apiKey}`,
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
-                    model: this.config.defaultModel,
+                    model: 'glm-4.7-flash',
                     messages: [{ role: 'user', content: 'Hello' }],
                     max_tokens: 10
                 } as GLMRequest)
@@ -131,7 +81,7 @@ export class GLMProvider extends BaseProvider {
     async generateText(messages: AIMessage[], apiKey: string, options?: AIRequestOptions): Promise<AIProviderResponse> {
         const model = options?.model || this.config.defaultModel
         const url = `${this.config.endpoint}/chat/completions`
-        const token = this.generateToken(apiKey)
+        if (!model.trim()) return { success: false, content: '', error: 'Review GLM pricing and enter a model in settings.' }
 
         const requestBody: GLMRequest = {
             model,
@@ -139,6 +89,7 @@ export class GLMProvider extends BaseProvider {
                 role: msg.role,
                 content: msg.content
             })),
+            ...(model === 'glm-4.7' && { thinking: { type: 'disabled' } }),
             temperature: options?.temperature ?? 0.7,
             max_tokens: options?.maxTokens ?? 4096,
             stream: false
@@ -149,7 +100,7 @@ export class GLMProvider extends BaseProvider {
                 url,
                 method: 'POST',
                 headers: {
-                    Authorization: `Bearer ${token}`,
+                    Authorization: `Bearer ${apiKey}`,
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify(requestBody)
@@ -174,6 +125,9 @@ export class GLMProvider extends BaseProvider {
 
             const generatedText = response.choices[0].message.content
 
+            if (typeof generatedText !== 'string' || !generatedText.trim()) {
+                return { success: false, content: '', error: 'No visible text generated' }
+            }
             return {
                 success: true,
                 content: generatedText,

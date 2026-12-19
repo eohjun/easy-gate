@@ -19,14 +19,20 @@ export abstract class BaseProvider implements AIProvider {
      * HTTP 요청 헬퍼 (Obsidian의 requestUrl 사용)
      */
     protected async makeRequest<T>(_url: string, options: RequestUrlParam, timeoutMs: number = 15000): Promise<T> {
+        let timer: ReturnType<typeof setTimeout> | undefined
         try {
-            const response = await Promise.race([requestUrl(options), new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Request timed out')), timeoutMs))])
+            const timeout = new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error('Request timed out')), timeoutMs)
+            })
+            const response = await Promise.race([requestUrl(options), timeout])
             return response.json as T
         } catch (error) {
             if (error instanceof Error) {
                 throw new Error(`API request failed: ${error.message}`)
             }
             throw error
+        } finally {
+            if (timer !== undefined) clearTimeout(timer)
         }
     }
 
@@ -61,7 +67,7 @@ export abstract class BaseProvider implements AIProvider {
             }
         }
 
-        if (errorMessage.includes('timeout') || errorMessage.includes('ETIMEDOUT')) {
+        if (/timed out|timeout/i.test(errorMessage) || errorMessage.includes('ETIMEDOUT')) {
             return {
                 success: false,
                 content: '',

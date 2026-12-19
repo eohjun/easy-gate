@@ -392,6 +392,10 @@ export class ProcessModal extends Modal {
             font-weight: 600;
         `
         retryBtn.onclick = () => {
+            retryBtn.disabled = true
+            this.styleEl?.remove()
+            this.resultEl?.remove()
+            this.actionsEl?.remove()
             this.state = 'preparing'
             this.resultContent = ''
             this.errorMessage = ''
@@ -428,6 +432,9 @@ export class ProcessModal extends Modal {
 
             const response = await aiService.generateTextWithProvider(this.config.provider, [{ role: 'user', content: prompt }], { temperature: 0.7, maxTokens: 4000 })
 
+            if (!response.success || !response.content?.trim()) {
+                throw new Error(response.error || 'AI 응답을 받지 못했습니다.')
+            }
             const fullContent = response.content
             this.resultContent = fullContent
             await this.updateResult(fullContent)
@@ -470,7 +477,7 @@ export class ProcessModal extends Modal {
 
         // 콘텐츠 삽입
         const content = this.clipData.content
-        let finalPrompt = basePrompt.replace('{content}', content)
+        let finalPrompt = basePrompt.replace('{content}', () => content)
 
         // 메타데이터 추가
         if (this.config.includeMetadata) {

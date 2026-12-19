@@ -180,9 +180,11 @@ export class SettingTab extends PluginSettingTab {
 
             // 상태 표시
             const statusIcon = hasApiKey ? '🟢' : '⚪'
-            const statusText = hasApiKey ? '연결됨' : '미설정'
+            const statusText = hasApiKey ? '키 저장됨' : '미설정'
+            const hint = providerId === 'grok' ? '요금 확인 후 직접 입력 (예: grok-4.7)'
+                : providerId === 'glm' ? '요금 확인 후 직접 입력 (예: glm-4.7)' : ''
 
-            const settingEl = new Setting(containerEl).setName(`${statusIcon} ${providerConfig.displayName}`).setDesc(`상태: ${statusText} | 모델: ${currentModel}`)
+            const settingEl = new Setting(containerEl).setName(`${statusIcon} ${providerConfig.displayName}`).setDesc(`상태: ${statusText} | 모델: ${currentModel || '선택 필요'} ${hint}`)
 
             // 임시 API 키 저장용
             let tempApiKey = ''
@@ -312,7 +314,7 @@ export class SettingTab extends PluginSettingTab {
                 } else {
                     for (const providerId of configuredProviders) {
                         const config = AI_PROVIDERS[providerId]
-                        dropdown.addOption(providerId, `${config.displayName} (${this.plugin.settings.ai.models[providerId]})`)
+                        dropdown.addOption(providerId, `${config.displayName} (${this.plugin.settings.ai.models[providerId] || '모델 선택 필요'})`)
                     }
 
                     // 현재 선택된 Provider가 configuredProviders에 있으면 설정

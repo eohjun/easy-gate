@@ -27,7 +27,6 @@ describe('normalizeGateOption', () => {
   })
 
   it('throws error when url is missing', () => {
-    // @ts-expect-error testing missing url
     expect(() => normalizeGateOption({})).toThrow('URL is required')
   })
 })
