@@ -82,10 +82,6 @@ export class OpenAIProvider extends BaseProvider {
         const model = options?.model || this.config.defaultModel
         const url = `${this.config.endpoint}/chat/completions`
 
-        // Stay below the 272K long-context tier, allowing room for message framing.
-        if (model === 'gpt-6.1-terra' && new TextEncoder().encode(JSON.stringify(messages)).length > 260000) {
-            return { success: false, content: '', error: 'Shorten the input to avoid long-context pricing.' }
-        }
         const requestBody: OpenAIRequest = {
             model,
             messages: messages.map((msg) => ({
@@ -93,7 +89,7 @@ export class OpenAIProvider extends BaseProvider {
                 content: msg.content
             })),
             ...(/^gpt-[56](?:[.-]|$)/.test(model)
-                ? { max_completion_tokens: options?.maxTokens ?? 4096, ...(/^gpt-6/.test(model) && { reasoning_effort: 'none' as const }) }
+                ? { max_completion_tokens: options?.maxTokens ?? 4096, ...(['gpt-6-luna', 'gpt-6.1-terra'].includes(model) && { reasoning_effort: 'none' as const }) }
                 : { temperature: options?.temperature ?? 0.7, max_tokens: options?.maxTokens ?? 4096 }),
             stream: false
         }

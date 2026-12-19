@@ -32,7 +32,7 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> = {
         id: 'grok',
         name: 'xAI Grok',
         displayName: 'Grok',
-        defaultModel: '',
+        defaultModel: 'grok-4.3',
         endpoint: 'https://api.grok.com/v1'
     },
     claude: {
@@ -54,7 +54,7 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> = {
         id: 'glm',
         name: 'Zhipu AI (GLM)',
         displayName: 'GLM',
-        defaultModel: '',
+        defaultModel: 'glm-5.3-flashx',
         endpoint: 'https://open.bigmodel.cn/api/paas/v4'
     }
 }
@@ -67,6 +67,7 @@ export interface AISettings {
     provider: AIProviderType
     apiKeys: Partial<Record<AIProviderType, string>>
     models: Record<AIProviderType, string>
+    grokReasoningEffort?: 'none' | 'low'
     useCustomModel: boolean
     customModel: string
     defaultLanguage: string
@@ -161,6 +162,7 @@ export interface AIMessage {
 
 export interface AIRequestOptions {
     model?: string
+    reasoningEffort?: 'none' | 'low'
     temperature?: number
     maxTokens?: number
     stream?: boolean
@@ -374,5 +376,15 @@ export function loadProviderModels(saved?: Partial<AISettings['models']>): AISet
     if (models.gemini === 'gemini-2.5-flash') models.gemini = AI_PROVIDERS.gemini.defaultModel
     if (models.openai === 'gpt-5') models.openai = AI_PROVIDERS.openai.defaultModel
     if (models.claude === 'claude-sonnet-4-5-20241022') models.claude = AI_PROVIDERS.claude.defaultModel
+    models.grok = resolveGrok(models.grok).model
+    if (!models.glm || models.glm === 'glm-4.6') models.glm = AI_PROVIDERS.glm.defaultModel
     return models
+}
+
+export function resolveGrok(id?: string, saved?: 'none' | 'low'): { model: string; effort?: 'none' | 'low' } {
+    if (/^grok-4-(?:1-)?fast(?:-(?:non-)?reasoning)?$/.test(id || '')) {
+        return { model: 'grok-4.3', effort: id?.endsWith('-non-reasoning') ? 'none' : 'low' }
+    }
+    if (!id || id === 'grok-4.3') return { model: 'grok-4.3', effort: saved === 'none' ? 'none' : 'low' }
+    return { model: id }
 }

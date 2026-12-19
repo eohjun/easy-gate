@@ -73,9 +73,6 @@ export class GeminiProvider extends BaseProvider {
      */
     async generateText(messages: AIMessage[], apiKey: string, options?: AIRequestOptions): Promise<AIProviderResponse> {
         const model = options?.model || this.config.defaultModel
-        if (model.trim() === 'gemini-2.5-pro') {
-            return { success: false, content: '', error: 'Gemini 2.5 Pro redirects at new rates. Review pricing and choose a current model.' }
-        }
         const url = `${this.config.endpoint}/models/${encodeURIComponent(model)}:generateContent`
 
         // Gemini 형식으로 메시지 변환

@@ -6,17 +6,23 @@ settings. The malformed Sonnet 4.5 date ID moves to Sonnet 5.5.
 [GPT-5](https://developers.openai.com/api/docs/models/gpt-5)
 ($1.25/$10) retired. The suggested Sol replacement exceeds this rate.
 Use [Terra](https://developers.openai.com/api/docs/models/gpt-6.1-terra)
-($1/$5 standard) with a 260000-byte input guard on serialized messages
-because inputs above 272K tokens cost more.
+($1/$5 standard). Inputs above 272K tokens cost more.
 
 For [BigModel China](https://docs.bigmodel.cn/cn/guide/start/pricing),
-4.6 parity could not be confirmed. Preserve saved IDs and require new
-users to choose a model. [GLM-4.7](https://docs.bigmodel.cn/cn/guide/models/text/glm-4.7)
-uses direct bearer authentication. The explicit key test sends only Hello
-to the listed free glm-4.7-flash tier. Gemini and Claude key tests list
-models. A key check does not prove access to a particular model.
+new installations and stored glm-4.6 defaults use
+[glm-5.3-flashx](https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5.3-flash)
+at ¥2/¥7 per million input/output tokens. Reasoning must stay enabled.
+It can add latency and consume the output budget. The Coding Plan does
+not currently cover FlashX. Other explicit IDs and custom settings remain.
+The separate manual GLM key check uses the free glm-4.7-flash with Hello.
+Gemini and Claude key tests list models. Key checks do not guarantee model access.
 
-Clear timers on all request outcomes. Never retry automatically.
+Generation waits up to 180 seconds. A 15-second deadline applies to GET
+checks. When the UI times out, an identical POST to that URL stays blocked
+in the provider until the original request settles. A timeout cannot
+cancel server work. No automatic retries. Reloading the plugin clears
+in-memory state, so check provider usage before resubmitting.
+
 The analysis modal now exposes provider errors and refuses empty output.
 Retry removes old result and action elements and spinner styles.
 
@@ -37,8 +43,6 @@ future vendor prices can vary. No model discovery runs at startup.
   redirects 2.5 Flash to [3.5 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite)
   ($0.30/$2.50). Use that stable ID directly, send x-goog-api-key and
   [omit deprecated sampling options](https://aistudio.google.com/docs/whats-new-gemini-3.6).
-  The 2.5 Pro redirect has [changing prices](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash)
-  and requires manual reselection.
 - [Claude IDs](https://platform.claude.com/docs/en/about-claude/models/overview)
   and [pricing](https://platform.claude.com/docs/en/about-claude/pricing)
   put Sonnet 5.5 at $2/$10 vs $3/$15 for Sonnet 4 and 4.5.
@@ -47,14 +51,13 @@ future vendor prices can vary. No model discovery runs at startup.
 - [OpenAI migration dates](https://developers.openai.com/api/docs/deprecations),
   [rates](https://developers.openai.com/api/docs/pricing) and
   [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).
-  GPT-6 requests use max_completion_tokens with reasoning_effort none.
-  Conservative UTF-8 byte checks on affected defaults leave headroom
-  below long-context rates and can reject some shorter token sequences.
+  Use max_completion_tokens. Only Luna and Terra request reasoning_effort
+  none. Long inputs can incur a higher unit price.
 - [Grok Fast retirement](https://docs.grok.com/developers/migration/may-15-retirement)
-  redirects old IDs at different rates. Keep the stored ID but block Fast
-  before transport. No automatic upgrade to [Grok 4.7](https://docs.grok.com/developers/models)
-  ($2/$6). Explicit selections use the [documented Grok endpoint](https://docs.grok.com/developers/rest-api-reference/inference).
-  Changing a model manually requires reviewing its availability and price.
+  already redirects Fast variants at [4.3 prices](https://docs.grok.com/developers/models/grok-4.3)
+  ($1.25/$2.50). New Grok selections and Fast use low effort. The explicit
+  non-reasoning variant retains none across saves. Grok 4.7 and custom IDs
+  stay selectable. Chat requests use max_completion_tokens.
 
 ## Build verification
 

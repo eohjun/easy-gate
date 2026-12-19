@@ -15,16 +15,27 @@ export abstract class BaseProvider implements AIProvider {
         return AI_PROVIDERS[this.id]
     }
 
-    /**
-     * HTTP 요청 헬퍼 (Obsidian의 requestUrl 사용)
-     */
-    protected async makeRequest<T>(_url: string, options: RequestUrlParam, timeoutMs: number = 15000): Promise<T> {
+    // requestUrl cannot be cancelled. A UI timeout must not release a pending paid request.
+    private readonly pending = new Set<string>()
+
+    protected async makeRequest<T>(url: string, options: RequestUrlParam): Promise<T> {
+        const generation = options.method === 'POST' && typeof options.body === 'string'
+        const timeoutMs = generation ? 180000 : 15000
+        const key = generation ? url + '\n' + options.body : undefined
+        if (key && this.pending.has(key)) {
+            throw new Error('An identical request is still pending. No duplicate was sent.')
+        }
         let timer: ReturnType<typeof setTimeout> | undefined
         try {
             const timeout = new Promise<never>((_, reject) => {
                 timer = setTimeout(() => reject(new Error('Request timed out')), timeoutMs)
             })
-            const response = await Promise.race([requestUrl(options), timeout])
+            const transport = requestUrl(options)
+            if (key) this.pending.add(key)
+            const response = await Promise.race([
+                transport.finally(() => { if (key) this.pending.delete(key) }),
+                timeout
+            ])
             return response.json as T
         } catch (error) {
             if (error instanceof Error) {
@@ -71,7 +82,7 @@ export abstract class BaseProvider implements AIProvider {
             return {
                 success: false,
                 content: '',
-                error: 'Request timed out. Please try again.',
+                error: 'Request timed out. Processing may continue and incur charges. Check before retrying.',
                 errorCode: 'TIMEOUT'
             }
         }

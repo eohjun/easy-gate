@@ -35,7 +35,16 @@ function loadProviderModels(saved) {
   if (models.gemini === "gemini-2.5-flash") models.gemini = AI_PROVIDERS.gemini.defaultModel;
   if (models.openai === "gpt-5") models.openai = AI_PROVIDERS.openai.defaultModel;
   if (models.claude === "claude-sonnet-4-5-20241022") models.claude = AI_PROVIDERS.claude.defaultModel;
+  models.grok = resolveGrok(models.grok).model;
+  if (!models.glm || models.glm === "glm-4.6") models.glm = AI_PROVIDERS.glm.defaultModel;
   return models;
+}
+function resolveGrok(id, saved) {
+  if (/^grok-4-(?:1-)?fast(?:-(?:non-)?reasoning)?$/.test(id || "")) {
+    return { model: "grok-4.3", effort: (id == null ? void 0 : id.endsWith("-non-reasoning")) ? "none" : "low" };
+  }
+  if (!id || id === "grok-4.3") return { model: "grok-4.3", effort: saved === "none" ? "none" : "low" };
+  return { model: id };
 }
 var AI_PROVIDERS, DEFAULT_AI_SETTINGS, DEFAULT_CLIPPING_SETTINGS;
 var init_types = __esm({
@@ -53,7 +62,7 @@ var init_types = __esm({
         id: "grok",
         name: "xAI Grok",
         displayName: "Grok",
-        defaultModel: "",
+        defaultModel: "grok-4.3",
         endpoint: "https://api.grok.com/v1"
       },
       claude: {
@@ -75,7 +84,7 @@ var init_types = __esm({
         id: "glm",
         name: "Zhipu AI (GLM)",
         displayName: "GLM",
-        defaultModel: "",
+        defaultModel: "glm-5.3-flashx",
         endpoint: "https://open.bigmodel.cn/api/paas/v4"
       }
     };
@@ -1135,19 +1144,33 @@ init_types();
 init_types();
 var import_obsidian3 = require("obsidian");
 var BaseProvider = class {
+  constructor() {
+    // requestUrl cannot be cancelled. A UI timeout must not release a pending paid request.
+    this.pending = /* @__PURE__ */ new Set();
+  }
   get config() {
     return AI_PROVIDERS[this.id];
   }
-  /**
-   * HTTP 요청 헬퍼 (Obsidian의 requestUrl 사용)
-   */
-  async makeRequest(_url, options, timeoutMs = 15e3) {
+  async makeRequest(url, options) {
+    const generation = options.method === "POST" && typeof options.body === "string";
+    const timeoutMs = generation ? 18e4 : 15e3;
+    const key = generation ? url + "\n" + options.body : void 0;
+    if (key && this.pending.has(key)) {
+      throw new Error("An identical request is still pending. No duplicate was sent.");
+    }
     let timer;
     try {
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error("Request timed out")), timeoutMs);
       });
-      const response = await Promise.race([(0, import_obsidian3.requestUrl)(options), timeout]);
+      const transport = (0, import_obsidian3.requestUrl)(options);
+      if (key) this.pending.add(key);
+      const response = await Promise.race([
+        transport.finally(() => {
+          if (key) this.pending.delete(key);
+        }),
+        timeout
+      ]);
       return response.json;
     } catch (error) {
       if (error instanceof Error) {
@@ -1188,7 +1211,7 @@ var BaseProvider = class {
       return {
         success: false,
         content: "",
-        error: "Request timed out. Please try again.",
+        error: "Request timed out. Processing may continue and incur charges. Check before retrying.",
         errorCode: "TIMEOUT"
       };
     }
@@ -1239,9 +1262,6 @@ var GeminiProvider = class extends BaseProvider {
   async generateText(messages, apiKey, options) {
     var _a, _b, _c, _d, _e;
     const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
-    if (model.trim() === "gemini-2.5-pro") {
-      return { success: false, content: "", error: "Gemini 2.5 Pro redirects at new rates. Review pricing and choose a current model." };
-    }
     const url = `${this.config.endpoint}/models/${encodeURIComponent(model)}:generateContent`;
     const { contents, systemInstruction } = this.convertMessages(messages);
     const requestBody = {
@@ -1315,6 +1335,7 @@ var GeminiProvider = class extends BaseProvider {
 };
 
 // src/ai/providers/GrokProvider.ts
+init_types();
 var GrokProvider = class extends BaseProvider {
   constructor() {
     super(...arguments);
@@ -1346,10 +1367,7 @@ var GrokProvider = class extends BaseProvider {
    */
   async generateText(messages, apiKey, options) {
     var _a, _b, _c;
-    const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
-    if (!model.trim() || /^grok-(?:4-(?:1-)?fast|beta|2-latest)/i.test(model.trim())) {
-      return { success: false, content: "", error: "Grok Fast retired. Review pricing and enter a current model in settings." };
-    }
+    const { model, effort } = resolveGrok((options == null ? void 0 : options.model) || this.config.defaultModel, options == null ? void 0 : options.reasoningEffort);
     const url = `${this.config.endpoint}/chat/completions`;
     const requestBody = {
       model,
@@ -1358,7 +1376,8 @@ var GrokProvider = class extends BaseProvider {
         content: msg.content
       })),
       ...!model.startsWith("grok-4.") && { temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7 },
-      max_tokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
+      ...effort && { reasoning_effort: effort },
+      max_completion_tokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
       stream: false
     };
     try {
@@ -1536,16 +1555,13 @@ var OpenAIProvider = class extends BaseProvider {
     var _a, _b, _c, _d;
     const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
     const url = `${this.config.endpoint}/chat/completions`;
-    if (model === "gpt-6.1-terra" && new TextEncoder().encode(JSON.stringify(messages)).length > 26e4) {
-      return { success: false, content: "", error: "Shorten the input to avoid long-context pricing." };
-    }
     const requestBody = {
       model,
       messages: messages.map((msg) => ({
         role: msg.role,
         content: msg.content
       })),
-      .../^gpt-[56](?:[.-]|$)/.test(model) ? { max_completion_tokens: (_a = options == null ? void 0 : options.maxTokens) != null ? _a : 4096, .../^gpt-6/.test(model) && { reasoning_effort: "none" } } : { temperature: (_b = options == null ? void 0 : options.temperature) != null ? _b : 0.7, max_tokens: (_c = options == null ? void 0 : options.maxTokens) != null ? _c : 4096 },
+      .../^gpt-[56](?:[.-]|$)/.test(model) ? { max_completion_tokens: (_a = options == null ? void 0 : options.maxTokens) != null ? _a : 4096, ...["gpt-6-luna", "gpt-6.1-terra"].includes(model) && { reasoning_effort: "none" } } : { temperature: (_b = options == null ? void 0 : options.temperature) != null ? _b : 0.7, max_tokens: (_c = options == null ? void 0 : options.maxTokens) != null ? _c : 4096 },
       stream: false
     };
     try {
@@ -1624,15 +1640,13 @@ var GLMProvider = class extends BaseProvider {
     var _a, _b, _c;
     const model = (options == null ? void 0 : options.model) || this.config.defaultModel;
     const url = `${this.config.endpoint}/chat/completions`;
-    if (!model.trim()) return { success: false, content: "", error: "Review GLM pricing and enter a model in settings." };
     const requestBody = {
       model,
       messages: messages.map((msg) => ({
         role: msg.role,
         content: msg.content
       })),
-      ...model === "glm-4.7" && { thinking: { type: "disabled" } },
-      temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7,
+      ...model === "glm-5.3-flashx" ? { thinking: { type: "enabled" }, temperature: 1, top_p: 0.95 } : { temperature: (_a = options == null ? void 0 : options.temperature) != null ? _a : 0.7 },
       max_tokens: (_b = options == null ? void 0 : options.maxTokens) != null ? _b : 4096,
       stream: false
     };
@@ -1739,6 +1753,14 @@ var AIService = class {
     }
     return this.settings.models[providerId];
   }
+  requestOptions(id, options) {
+    const model = (options == null ? void 0 : options.model) || this.getModelForProvider(id);
+    const custom = this.settings.useCustomModel && this.settings.provider === id && this.settings.customModel;
+    if (id === "grok" && !(options == null ? void 0 : options.model) && !custom && model === "grok-4.3") {
+      return { reasoningEffort: this.settings.grokReasoningEffort, ...options, model };
+    }
+    return { ...options, model };
+  }
   /**
    * API 키 테스트
    */
@@ -1775,10 +1797,7 @@ var AIService = class {
         error: `API key not configured for ${provider.name}`
       };
     }
-    const finalOptions = {
-      ...options,
-      model: (options == null ? void 0 : options.model) || this.getModelForProvider(this.settings.provider)
-    };
+    const finalOptions = this.requestOptions(this.settings.provider, options);
     try {
       return await provider.generateText(messages, apiKey, finalOptions);
     } catch (error) {
@@ -1810,10 +1829,7 @@ var AIService = class {
         error: `API key not configured for ${provider.name}`
       };
     }
-    const finalOptions = {
-      ...options,
-      model: (options == null ? void 0 : options.model) || this.getModelForProvider(providerId)
-    };
+    const finalOptions = this.requestOptions(providerId, options);
     try {
       return await provider.generateText(messages, apiKey, finalOptions);
     } catch (error) {
@@ -2000,7 +2016,7 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
       const currentModel = this.plugin.settings.ai.models[providerId];
       const statusIcon = hasApiKey ? "\u{1F7E2}" : "\u26AA";
       const statusText = hasApiKey ? "\uD0A4 \uC800\uC7A5\uB428" : "\uBBF8\uC124\uC815";
-      const hint = providerId === "grok" ? "\uC694\uAE08 \uD655\uC778 \uD6C4 \uC9C1\uC811 \uC785\uB825 (\uC608: grok-4.7)" : providerId === "glm" ? "\uC694\uAE08 \uD655\uC778 \uD6C4 \uC9C1\uC811 \uC785\uB825 (\uC608: glm-4.7)" : "";
+      const hint = providerId === "grok" && currentModel === "grok-4.3" ? `\uCD94\uB860 ${this.plugin.settings.ai.grokReasoningEffort || "low"} \xB7 100\uB9CC \uD1A0\uD070\uB2F9 \uC785\uB825 $1.25 / \uCD9C\uB825 $2.50` : providerId === "glm" && currentModel === "glm-5.3-flashx" ? "\uCD94\uB860 \uD544\uC218 \xB7 100\uB9CC \uD1A0\uD070\uB2F9 \uC785\uB825 \xA52 / \uCD9C\uB825 \xA57 \xB7 Coding Plan \uBBF8\uC9C0\uC6D0" : "";
       const settingEl = new import_obsidian4.Setting(containerEl).setName(`${statusIcon} ${providerConfig.displayName}`).setDesc(`\uC0C1\uD0DC: ${statusText} | \uBAA8\uB378: ${currentModel || "\uC120\uD0DD \uD544\uC694"} ${hint}`);
       let tempApiKey = "";
       settingEl.addText((text) => {
@@ -2048,12 +2064,23 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
         button.setIcon("pencil").setTooltip("\uBAA8\uB378 \uBCC0\uACBD").onClick(async () => {
           const newModel = prompt(`${providerConfig.displayName} \uBAA8\uB378\uBA85\uC744 \uC785\uB825\uD558\uC138\uC694:`, currentModel);
           if (newModel && newModel.trim().length > 0) {
-            this.plugin.settings.ai.models[providerId] = newModel.trim();
+            const id = newModel.trim();
+            if (providerId === "grok") {
+              this.plugin.settings.ai.grokReasoningEffort = resolveGrok(id, id === currentModel ? this.plugin.settings.ai.grokReasoningEffort : void 0).effort;
+            }
+            this.plugin.settings.ai.models[providerId] = loadProviderModels({ [providerId]: id })[providerId];
             await this.plugin.saveSettings();
             this.display();
           }
         });
       });
+      if (providerId === "grok" && currentModel === "grok-4.3") {
+        settingEl.addDropdown((dropdown) => dropdown.addOptions({ low: "low", none: "none" }).setValue(this.plugin.settings.ai.grokReasoningEffort || "low").onChange(async (value) => {
+          this.plugin.settings.ai.grokReasoningEffort = value === "none" ? "none" : "low";
+          await this.plugin.saveSettings();
+          this.display();
+        }));
+      }
       if (hasApiKey) {
         settingEl.addExtraButton((button) => {
           button.setIcon("trash").setTooltip("API \uD0A4 \uC0AD\uC81C").onClick(async () => {
@@ -2089,13 +2116,15 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
       statusEl.appendText(" \uBC84\uD2BC\uC744 \uB20C\uB7EC\uC8FC\uC138\uC694.");
     }
     new import_obsidian4.Setting(containerEl).setName("\uC0AC\uC6A9\uD560 AI Provider").setDesc(configuredProviders.length > 0 ? "\uC544\uB798\uC5D0\uC11C \uAE30\uBCF8\uC73C\uB85C \uC0AC\uC6A9\uD560 Provider\uB97C \uC120\uD0DD\uD558\uC138\uC694." : "API \uD0A4\uAC00 \uC124\uC815\uB41C Provider\uB9CC \uC120\uD0DD\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.").addDropdown((dropdown) => {
+      var _a;
       if (configuredProviders.length === 0) {
         dropdown.addOption("none", "\uBA3C\uC800 API \uD0A4\uB97C \uC124\uC815\uD574\uC8FC\uC138\uC694");
         dropdown.setDisabled(true);
       } else {
         for (const providerId of configuredProviders) {
           const config = AI_PROVIDERS[providerId];
-          dropdown.addOption(providerId, `${config.displayName} (${this.plugin.settings.ai.models[providerId] || "\uBAA8\uB378 \uC120\uD0DD \uD544\uC694"})`);
+          const model = ((_a = getAIService()) == null ? void 0 : _a.getModelForProvider(providerId)) || this.plugin.settings.ai.models[providerId];
+          dropdown.addOption(providerId, `${config.displayName} (${model})`);
         }
         if (configuredProviders.includes(this.plugin.settings.ai.provider)) {
           dropdown.setValue(this.plugin.settings.ai.provider);
@@ -2107,6 +2136,7 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
         dropdown.onChange(async (value) => {
           this.plugin.settings.ai.provider = value;
           await this.plugin.saveSettings();
+          this.display();
           new import_obsidian4.Notice(`\u2705 ${AI_PROVIDERS[value].displayName}\uAC00 \uAE30\uBCF8 Provider\uB85C \uC124\uC815\uB418\uC5C8\uC2B5\uB2C8\uB2E4.`);
         });
       }
@@ -12301,7 +12331,7 @@ var OpenGatePlugin = class extends import_obsidian22.Plugin {
     new import_obsidian22.Notice("This change will take effect after you reload Obsidian.");
   }
   async loadSettings() {
-    var _a, _b;
+    var _a, _b, _c, _d, _e;
     const loadedData = await this.loadData();
     this.settings = {
       ...DEFAULT_SETTINGS,
@@ -12315,8 +12345,9 @@ var OpenGatePlugin = class extends import_obsidian22.Plugin {
       ...(loadedData == null ? void 0 : loadedData.ai) || {}
     };
     this.settings.ai.models = loadProviderModels((_a = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _a.models);
+    this.settings.ai.grokReasoningEffort = resolveGrok((_c = (_b = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _b.models) == null ? void 0 : _c.grok, (_d = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _d.grokReasoningEffort).effort;
     this.settings.ai.apiKeys = {
-      ...((_b = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _b.apiKeys) || {}
+      ...((_e = loadedData == null ? void 0 : loadedData.ai) == null ? void 0 : _e.apiKeys) || {}
     };
     this.settings.clipping = {
       ...DEFAULT_CLIPPING_SETTINGS,

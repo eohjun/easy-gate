@@ -19,7 +19,8 @@ interface GLMRequest {
     messages: GLMMessage[]
     temperature?: number
     max_tokens?: number
-    thinking?: { type: 'disabled' }
+    thinking?: { type: 'enabled' }
+    top_p?: number
     stream?: boolean
 }
 
@@ -81,7 +82,6 @@ export class GLMProvider extends BaseProvider {
     async generateText(messages: AIMessage[], apiKey: string, options?: AIRequestOptions): Promise<AIProviderResponse> {
         const model = options?.model || this.config.defaultModel
         const url = `${this.config.endpoint}/chat/completions`
-        if (!model.trim()) return { success: false, content: '', error: 'Review GLM pricing and enter a model in settings.' }
 
         const requestBody: GLMRequest = {
             model,
@@ -89,8 +89,9 @@ export class GLMProvider extends BaseProvider {
                 role: msg.role,
                 content: msg.content
             })),
-            ...(model === 'glm-4.7' && { thinking: { type: 'disabled' } }),
-            temperature: options?.temperature ?? 0.7,
+            ...(model === 'glm-5.3-flashx'
+                ? { thinking: { type: 'enabled' }, temperature: 1, top_p: 0.95 }
+                : { temperature: options?.temperature ?? 0.7 }),
             max_tokens: options?.maxTokens ?? 4096,
             stream: false
         }

@@ -88,6 +88,15 @@ export class AIService {
         return this.settings.models[providerId]
     }
 
+    private requestOptions(id: AIProviderType, options?: AIRequestOptions): AIRequestOptions {
+        const model = options?.model || this.getModelForProvider(id)
+        const custom = this.settings.useCustomModel && this.settings.provider === id && this.settings.customModel
+        if (id === 'grok' && !options?.model && !custom && model === 'grok-4.3') {
+            return { reasoningEffort: this.settings.grokReasoningEffort, ...options, model }
+        }
+        return { ...options, model }
+    }
+
     /**
      * API 키 테스트
      */
@@ -129,10 +138,7 @@ export class AIService {
         }
 
         // 모델 설정
-        const finalOptions: AIRequestOptions = {
-            ...options,
-            model: options?.model || this.getModelForProvider(this.settings.provider)
-        }
+        const finalOptions = this.requestOptions(this.settings.provider, options)
 
         try {
             return await provider.generateText(messages, apiKey, finalOptions)
@@ -168,10 +174,7 @@ export class AIService {
             }
         }
 
-        const finalOptions: AIRequestOptions = {
-            ...options,
-            model: options?.model || this.getModelForProvider(providerId)
-        }
+        const finalOptions = this.requestOptions(providerId, options)
 
         try {
             return await provider.generateText(messages, apiKey, finalOptions)

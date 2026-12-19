@@ -2,6 +2,14 @@
 
 **Easy Gate** is a powerful Obsidian plugin that allows you to embed websites directly into your workspace. It features a modern multi-tab interface, AI-friendly text extraction tools, and seamless navigation—turning Obsidian into a browsing power tool.
 
+## AI model changes
+
+Grok Fast uses Grok 4.3 ($1.25/$2.50 per million input/output tokens).
+The non-reasoning variant keeps reasoning off. GLM-4.6 moves to
+GLM-5.3-FlashX (¥2/¥7 per million tokens), which requires reasoning and
+is unavailable on the Coding Plan. See [rates and compatibility](MAINTENANCE.md).
+A timed-out request may still be running. Check usage before retrying.
+
 ## Features
 
 ### 1. Multi-Tab Gate Switcher

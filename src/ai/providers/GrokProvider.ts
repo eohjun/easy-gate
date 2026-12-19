@@ -7,7 +7,7 @@
  */
 
 import { BaseProvider } from './BaseProvider'
-import { AIProviderType, AIProviderResponse, AIMessage, AIRequestOptions } from '../types'
+import { resolveGrok, AIProviderType, AIProviderResponse, AIMessage, AIRequestOptions } from '../types'
 
 interface GrokMessage {
     role: 'system' | 'user' | 'assistant'
@@ -18,7 +18,8 @@ interface GrokRequest {
     model: string
     messages: GrokMessage[]
     temperature?: number
-    max_tokens?: number
+    max_completion_tokens: number
+    reasoning_effort?: 'none' | 'low'
     stream?: boolean
 }
 
@@ -78,10 +79,7 @@ export class GrokProvider extends BaseProvider {
      * 텍스트 생성
      */
     async generateText(messages: AIMessage[], apiKey: string, options?: AIRequestOptions): Promise<AIProviderResponse> {
-        const model = options?.model || this.config.defaultModel
-        if (!model.trim() || /^grok-(?:4-(?:1-)?fast|beta|2-latest)/i.test(model.trim())) {
-            return { success: false, content: '', error: 'Grok Fast retired. Review pricing and enter a current model in settings.' }
-        }
+        const { model, effort } = resolveGrok(options?.model || this.config.defaultModel, options?.reasoningEffort)
         const url = `${this.config.endpoint}/chat/completions`
 
         const requestBody: GrokRequest = {
@@ -91,7 +89,8 @@ export class GrokProvider extends BaseProvider {
                 content: msg.content
             })),
             ...(!model.startsWith('grok-4.') && { temperature: options?.temperature ?? 0.7 }),
-            max_tokens: options?.maxTokens ?? 4096,
+            ...(effort && { reasoning_effort: effort }),
+            max_completion_tokens: options?.maxTokens ?? 4096,
             stream: false
         }
 

@@ -3,7 +3,7 @@ import OpenGatePlugin from './main'
 import { ModalEditGate } from './ModalEditGate'
 import { createEmptyGateOption } from './fns/createEmptyGateOption'
 import { GateFrameOption } from './GateOptions'
-import { AI_PROVIDERS, AIProviderType, SavedPrompt } from './ai/types'
+import { resolveGrok, loadProviderModels, AI_PROVIDERS, AIProviderType, SavedPrompt } from './ai/types'
 import { getAIService } from './ai'
 
 export class SettingTab extends PluginSettingTab {
@@ -181,8 +181,11 @@ export class SettingTab extends PluginSettingTab {
             // 상태 표시
             const statusIcon = hasApiKey ? '🟢' : '⚪'
             const statusText = hasApiKey ? '키 저장됨' : '미설정'
-            const hint = providerId === 'grok' ? '요금 확인 후 직접 입력 (예: grok-4.7)'
-                : providerId === 'glm' ? '요금 확인 후 직접 입력 (예: glm-4.7)' : ''
+            const hint = providerId === 'grok' && currentModel === 'grok-4.3'
+                ? `추론 ${this.plugin.settings.ai.grokReasoningEffort || 'low'} · 100만 토큰당 입력 $1.25 / 출력 $2.50`
+                : providerId === 'glm' && currentModel === 'glm-5.3-flashx'
+                    ? '추론 필수 · 100만 토큰당 입력 ¥2 / 출력 ¥7 · Coding Plan 미지원'
+                    : ''
 
             const settingEl = new Setting(containerEl).setName(`${statusIcon} ${providerConfig.displayName}`).setDesc(`상태: ${statusText} | 모델: ${currentModel || '선택 필요'} ${hint}`)
 
@@ -253,12 +256,26 @@ export class SettingTab extends PluginSettingTab {
                     .onClick(async () => {
                         const newModel = prompt(`${providerConfig.displayName} 모델명을 입력하세요:`, currentModel)
                         if (newModel && newModel.trim().length > 0) {
-                            this.plugin.settings.ai.models[providerId] = newModel.trim()
+                            const id = newModel.trim()
+                            if (providerId === 'grok') {
+                                this.plugin.settings.ai.grokReasoningEffort = resolveGrok(id, id === currentModel ? this.plugin.settings.ai.grokReasoningEffort : undefined).effort
+                            }
+                            this.plugin.settings.ai.models[providerId] = loadProviderModels({ [providerId]: id })[providerId]
                             await this.plugin.saveSettings()
                             this.display()
                         }
                     })
             })
+
+            if (providerId === 'grok' && currentModel === 'grok-4.3') {
+                settingEl.addDropdown(dropdown => dropdown.addOptions({ low: 'low', none: 'none' })
+                    .setValue(this.plugin.settings.ai.grokReasoningEffort || 'low')
+                    .onChange(async value => {
+                        this.plugin.settings.ai.grokReasoningEffort = value === 'none' ? 'none' : 'low'
+                        await this.plugin.saveSettings()
+                        this.display()
+                    }))
+            }
 
             // 삭제 버튼 (키가 있을 때만)
             if (hasApiKey) {
@@ -314,7 +331,8 @@ export class SettingTab extends PluginSettingTab {
                 } else {
                     for (const providerId of configuredProviders) {
                         const config = AI_PROVIDERS[providerId]
-                        dropdown.addOption(providerId, `${config.displayName} (${this.plugin.settings.ai.models[providerId] || '모델 선택 필요'})`)
+                        const model = getAIService()?.getModelForProvider(providerId) || this.plugin.settings.ai.models[providerId]
+                        dropdown.addOption(providerId, `${config.displayName} (${model})`)
                     }
 
                     // 현재 선택된 Provider가 configuredProviders에 있으면 설정
@@ -330,6 +348,7 @@ export class SettingTab extends PluginSettingTab {
                     dropdown.onChange(async (value) => {
                         this.plugin.settings.ai.provider = value as AIProviderType
                         await this.plugin.saveSettings()
+                        this.display()
                         new Notice(`✅ ${AI_PROVIDERS[value as AIProviderType].displayName}가 기본 Provider로 설정되었습니다.`)
                     })
                 }
