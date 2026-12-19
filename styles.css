@@ -303,3 +303,28 @@ div[data-gate-id] .setting-item-name {
     height: 100%;
     border: none;
 }
+
+.easy-gate-inline-editor {
+    display: grid;
+    gap: var(--size-4-2);
+    padding: var(--size-4-3);
+    background: var(--background-secondary);
+    border-radius: var(--radius-m);
+    overflow-wrap: anywhere;
+}
+
+.easy-gate-inline-editor label {
+    display: grid;
+    gap: var(--size-4-1);
+}
+
+.easy-gate-inline-editor textarea {
+    min-height: 6em;
+    resize: vertical;
+}
+
+.easy-gate-inline-editor > div:last-child {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--size-4-2);
+}

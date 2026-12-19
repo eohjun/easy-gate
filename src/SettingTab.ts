@@ -9,6 +9,7 @@ import { getAIService } from './ai'
 export class SettingTab extends PluginSettingTab {
     plugin: OpenGatePlugin
     shouldNotify: boolean
+    private editor?: HTMLElement
 
     constructor(app: App, plugin: OpenGatePlugin) {
         super(app, plugin)
@@ -20,7 +21,14 @@ export class SettingTab extends PluginSettingTab {
         this.display()
     }
 
+    hide(): void {
+        this.editor?.remove()
+        this.editor = undefined
+        super.hide()
+    }
+
     display(): void {
+        this.editor = undefined
         this.shouldNotify = false
         const { containerEl } = this
         containerEl.empty()
@@ -253,17 +261,16 @@ export class SettingTab extends PluginSettingTab {
                 button
                     .setIcon('pencil')
                     .setTooltip('모델 변경')
-                    .onClick(async () => {
-                        const newModel = prompt(`${providerConfig.displayName} 모델명을 입력하세요:`, currentModel)
-                        if (newModel && newModel.trim().length > 0) {
-                            const id = newModel.trim()
+                    .onClick(() => {
+                        this.showEditor(settingEl.settingEl, `${providerConfig.displayName} 모델명`, { name: currentModel }, (id) => {
+                            const ai = this.plugin.settings.ai
+                            if (!id || ai.models[providerId] !== currentModel) return false
                             if (providerId === 'grok') {
-                                this.plugin.settings.ai.grokReasoningEffort = resolveGrok(id, id === currentModel ? this.plugin.settings.ai.grokReasoningEffort : undefined).effort
+                                ai.grokReasoningEffort = resolveGrok(id, id === currentModel ? ai.grokReasoningEffort : undefined).effort
                             }
-                            this.plugin.settings.ai.models[providerId] = loadProviderModels({ [providerId]: id })[providerId]
-                            await this.plugin.saveSettings()
-                            this.display()
-                        }
+                            ai.models[providerId] = loadProviderModels({ [providerId]: id })[providerId]
+                            return true
+                        })
                     })
             })
 
@@ -283,12 +290,13 @@ export class SettingTab extends PluginSettingTab {
                     button
                         .setIcon('trash')
                         .setTooltip('API 키 삭제')
-                        .onClick(async () => {
-                            if (confirm(`${providerConfig.displayName} API 키를 삭제하시겠습니까?`)) {
-                                delete this.plugin.settings.ai.apiKeys[providerId]
-                                await this.plugin.saveSettings()
-                                this.display()
-                            }
+                        .onClick(() => {
+                            this.showEditor(settingEl.settingEl, `${providerConfig.displayName} API 키를 삭제하시겠습니까?`, null, () => {
+                                const keys = this.plugin.settings.ai.apiKeys
+                                if (keys[providerId] !== savedApiKey) return false
+                                delete keys[providerId]
+                                return true
+                            })
                         })
                 })
             }
@@ -507,77 +515,89 @@ export class SettingTab extends PluginSettingTab {
         for (let i = 0; i < this.plugin.settings.savedPrompts.length; i++) {
             const prompt = this.plugin.settings.savedPrompts[i]
 
-            new Setting(promptsContainer)
+            const row = new Setting(promptsContainer)
                 .setName(`[${prompt.name}]`)
                 .setDesc(prompt.prompt.substring(0, 50) + (prompt.prompt.length > 50 ? '...' : ''))
                 .addButton((button) => {
-                    button.setIcon('pencil')
-                    button.setTooltip('편집')
-                    button.onClick(() => {
-                        this.editPrompt(i)
-                    })
+                    button.setIcon('pencil').setTooltip('편집').onClick(() => this.editPrompt(row.settingEl, prompt))
                 })
                 .addButton((button) => {
-                    button.setIcon('trash')
-                    button.setTooltip('삭제')
-                    button.onClick(async () => {
-                        if (confirm(`"${prompt.name}" 프롬프트를 삭제하시겠습니까?`)) {
-                            this.plugin.settings.savedPrompts.splice(i, 1)
-                            await this.plugin.saveSettings()
-                            this.display()
-                        }
+                    button.setIcon('trash').setTooltip('삭제').onClick(() => {
+                        this.showEditor(row.settingEl, `"${prompt.name}" 프롬프트를 삭제하시겠습니까?`, null, () => {
+                            const prompts = this.plugin.settings.savedPrompts
+                            if (prompts[i] !== prompt) return false
+                            prompts.splice(i, 1)
+                            return true
+                        })
                     })
                 })
         }
 
-        // 새 프롬프트 추가 버튼
-        new Setting(promptsContainer).addButton((button) => {
-            button.setButtonText('+ 새 프롬프트 추가')
-            button.onClick(() => {
-                this.addNewPrompt()
-            })
+        const add = new Setting(promptsContainer).addButton((button) => {
+            button.setButtonText('+ 새 프롬프트 추가').onClick(() => this.editPrompt(add.settingEl))
         })
     }
 
-    /**
-     * 프롬프트 편집
-     */
-    private async editPrompt(index: number): Promise<void> {
-        const prompt = this.plugin.settings.savedPrompts[index]
-        const newName = window.prompt('프롬프트 이름:', prompt.name)
-        if (newName === null) return
-
-        const newPromptText = window.prompt('프롬프트 내용:', prompt.prompt)
-        if (newPromptText === null) return
-
-        this.plugin.settings.savedPrompts[index] = {
-            ...prompt,
-            name: newName.trim() || prompt.name,
-            prompt: newPromptText.trim() || prompt.prompt
-        }
-
-        await this.plugin.saveSettings()
-        this.display()
+    private editPrompt(row: HTMLElement, original?: SavedPrompt): void {
+        const fields = original ?? { name: '', prompt: '' }
+        this.showEditor(row, original ? '프롬프트 이름' : '새 프롬프트 이름', fields, (name, prompt) => {
+            const prompts = this.plugin.settings.savedPrompts
+            if (original) {
+                const index = prompts.indexOf(original)
+                if (index < 0) return false
+                prompts[index] = { ...original, name: name || original.name, prompt: prompt || original.prompt }
+            } else {
+                if (!name || !prompt) return false
+                prompts.push({ id: `prompt-${Date.now()}`, name, prompt })
+            }
+            return true
+        })
     }
 
-    /**
-     * 새 프롬프트 추가
-     */
-    private async addNewPrompt(): Promise<void> {
-        const name = window.prompt('새 프롬프트 이름:')
-        if (!name || name.trim().length === 0) return
+    // Keep the controls and focus in the settings window, including detached tabs.
+    private showEditor(
+        row: HTMLElement,
+        title: string,
+        fields: { name: string; prompt?: string } | null,
+        apply: (name: string, prompt: string) => boolean
+    ): void {
+        if (!row.isConnected || !this.containerEl.contains(row)) return
+        this.editor?.remove()
+        const panel = row.ownerDocument.createElement('div')
+        panel.className = 'easy-gate-inline-editor'
+        row.after(panel)
+        this.editor = panel
 
-        const promptText = window.prompt('프롬프트 내용:')
-        if (!promptText || promptText.trim().length === 0) return
-
-        const newPrompt: SavedPrompt = {
-            id: `prompt-${Date.now()}`,
-            name: name.trim(),
-            prompt: promptText.trim()
-        }
-
-        this.plugin.settings.savedPrompts.push(newPrompt)
-        await this.plugin.saveSettings()
-        this.display()
+        const label = panel.createEl(fields ? 'label' : 'div', { text: title })
+        const name = fields ? label.createEl('input', { type: 'text', value: fields.name }) : null
+        const body = fields?.prompt !== undefined ? panel.createEl('label', { text: '프롬프트 내용' }).createEl('textarea') : null
+        if (body) body.value = fields?.prompt ?? ''
+        const actions = panel.createDiv()
+        const cancel = actions.createEl('button', { text: '취소', attr: { type: 'button' } })
+        const submit = actions.createEl('button', { text: fields ? '저장' : '삭제', cls: fields ? 'mod-cta' : 'mod-warning', attr: { type: 'button' } })
+        const active = () => this.editor === panel && panel.isConnected && this.containerEl.contains(panel)
+        cancel.addEventListener('click', () => {
+            if (!active()) return
+            panel.remove()
+            this.editor = undefined
+        })
+        submit.addEventListener('click', async () => {
+            if (!active() || !apply(name?.value.trim() ?? '', body?.value.trim() ?? '')) return
+            panel.remove()
+            await this.plugin.saveSettings()
+            if (this.editor === panel && row.isConnected && this.containerEl.contains(row)) this.display()
+        })
+        panel.addEventListener('keydown', (event) => {
+            if (event.isComposing) return
+            if (event.key === 'Escape' || (event.key === 'Enter' && event.target === name)) {
+                event.preventDefault()
+                event.stopPropagation()
+                if (event.key === 'Escape') cancel.click()
+                else if (body) body.focus()
+                else submit.click()
+            }
+        })
+        if (name) name.focus()
+        else cancel.focus()
     }
 }

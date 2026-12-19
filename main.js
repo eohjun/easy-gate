@@ -1909,7 +1909,14 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
     await this.plugin.addGate(gate);
     this.display();
   }
+  hide() {
+    var _a;
+    (_a = this.editor) == null ? void 0 : _a.remove();
+    this.editor = void 0;
+    super.hide();
+  }
   display() {
+    this.editor = void 0;
     this.shouldNotify = false;
     const { containerEl } = this;
     containerEl.empty();
@@ -2061,17 +2068,16 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
         });
       });
       settingEl.addExtraButton((button) => {
-        button.setIcon("pencil").setTooltip("\uBAA8\uB378 \uBCC0\uACBD").onClick(async () => {
-          const newModel = prompt(`${providerConfig.displayName} \uBAA8\uB378\uBA85\uC744 \uC785\uB825\uD558\uC138\uC694:`, currentModel);
-          if (newModel && newModel.trim().length > 0) {
-            const id = newModel.trim();
+        button.setIcon("pencil").setTooltip("\uBAA8\uB378 \uBCC0\uACBD").onClick(() => {
+          this.showEditor(settingEl.settingEl, `${providerConfig.displayName} \uBAA8\uB378\uBA85`, { name: currentModel }, (id) => {
+            const ai = this.plugin.settings.ai;
+            if (!id || ai.models[providerId] !== currentModel) return false;
             if (providerId === "grok") {
-              this.plugin.settings.ai.grokReasoningEffort = resolveGrok(id, id === currentModel ? this.plugin.settings.ai.grokReasoningEffort : void 0).effort;
+              ai.grokReasoningEffort = resolveGrok(id, id === currentModel ? ai.grokReasoningEffort : void 0).effort;
             }
-            this.plugin.settings.ai.models[providerId] = loadProviderModels({ [providerId]: id })[providerId];
-            await this.plugin.saveSettings();
-            this.display();
-          }
+            ai.models[providerId] = loadProviderModels({ [providerId]: id })[providerId];
+            return true;
+          });
         });
       });
       if (providerId === "grok" && currentModel === "grok-4.3") {
@@ -2083,12 +2089,13 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
       }
       if (hasApiKey) {
         settingEl.addExtraButton((button) => {
-          button.setIcon("trash").setTooltip("API \uD0A4 \uC0AD\uC81C").onClick(async () => {
-            if (confirm(`${providerConfig.displayName} API \uD0A4\uB97C \uC0AD\uC81C\uD558\uC2DC\uACA0\uC2B5\uB2C8\uAE4C?`)) {
-              delete this.plugin.settings.ai.apiKeys[providerId];
-              await this.plugin.saveSettings();
-              this.display();
-            }
+          button.setIcon("trash").setTooltip("API \uD0A4 \uC0AD\uC81C").onClick(() => {
+            this.showEditor(settingEl.settingEl, `${providerConfig.displayName} API \uD0A4\uB97C \uC0AD\uC81C\uD558\uC2DC\uACA0\uC2B5\uB2C8\uAE4C?`, null, () => {
+              const keys = this.plugin.settings.ai.apiKeys;
+              if (keys[providerId] !== savedApiKey) return false;
+              delete keys[providerId];
+              return true;
+            });
           });
         });
       }
@@ -2253,64 +2260,79 @@ var SettingTab = class extends import_obsidian4.PluginSettingTab {
     const promptsContainer = containerEl.createDiv("saved-prompts-container");
     for (let i = 0; i < this.plugin.settings.savedPrompts.length; i++) {
       const prompt2 = this.plugin.settings.savedPrompts[i];
-      new import_obsidian4.Setting(promptsContainer).setName(`[${prompt2.name}]`).setDesc(prompt2.prompt.substring(0, 50) + (prompt2.prompt.length > 50 ? "..." : "")).addButton((button) => {
-        button.setIcon("pencil");
-        button.setTooltip("\uD3B8\uC9D1");
-        button.onClick(() => {
-          this.editPrompt(i);
-        });
+      const row = new import_obsidian4.Setting(promptsContainer).setName(`[${prompt2.name}]`).setDesc(prompt2.prompt.substring(0, 50) + (prompt2.prompt.length > 50 ? "..." : "")).addButton((button) => {
+        button.setIcon("pencil").setTooltip("\uD3B8\uC9D1").onClick(() => this.editPrompt(row.settingEl, prompt2));
       }).addButton((button) => {
-        button.setIcon("trash");
-        button.setTooltip("\uC0AD\uC81C");
-        button.onClick(async () => {
-          if (confirm(`"${prompt2.name}" \uD504\uB86C\uD504\uD2B8\uB97C \uC0AD\uC81C\uD558\uC2DC\uACA0\uC2B5\uB2C8\uAE4C?`)) {
-            this.plugin.settings.savedPrompts.splice(i, 1);
-            await this.plugin.saveSettings();
-            this.display();
-          }
+        button.setIcon("trash").setTooltip("\uC0AD\uC81C").onClick(() => {
+          this.showEditor(row.settingEl, `"${prompt2.name}" \uD504\uB86C\uD504\uD2B8\uB97C \uC0AD\uC81C\uD558\uC2DC\uACA0\uC2B5\uB2C8\uAE4C?`, null, () => {
+            const prompts = this.plugin.settings.savedPrompts;
+            if (prompts[i] !== prompt2) return false;
+            prompts.splice(i, 1);
+            return true;
+          });
         });
       });
     }
-    new import_obsidian4.Setting(promptsContainer).addButton((button) => {
-      button.setButtonText("+ \uC0C8 \uD504\uB86C\uD504\uD2B8 \uCD94\uAC00");
-      button.onClick(() => {
-        this.addNewPrompt();
-      });
+    const add = new import_obsidian4.Setting(promptsContainer).addButton((button) => {
+      button.setButtonText("+ \uC0C8 \uD504\uB86C\uD504\uD2B8 \uCD94\uAC00").onClick(() => this.editPrompt(add.settingEl));
     });
   }
-  /**
-   * 프롬프트 편집
-   */
-  async editPrompt(index) {
-    const prompt2 = this.plugin.settings.savedPrompts[index];
-    const newName = window.prompt("\uD504\uB86C\uD504\uD2B8 \uC774\uB984:", prompt2.name);
-    if (newName === null) return;
-    const newPromptText = window.prompt("\uD504\uB86C\uD504\uD2B8 \uB0B4\uC6A9:", prompt2.prompt);
-    if (newPromptText === null) return;
-    this.plugin.settings.savedPrompts[index] = {
-      ...prompt2,
-      name: newName.trim() || prompt2.name,
-      prompt: newPromptText.trim() || prompt2.prompt
-    };
-    await this.plugin.saveSettings();
-    this.display();
+  editPrompt(row, original) {
+    const fields = original != null ? original : { name: "", prompt: "" };
+    this.showEditor(row, original ? "\uD504\uB86C\uD504\uD2B8 \uC774\uB984" : "\uC0C8 \uD504\uB86C\uD504\uD2B8 \uC774\uB984", fields, (name, prompt2) => {
+      const prompts = this.plugin.settings.savedPrompts;
+      if (original) {
+        const index = prompts.indexOf(original);
+        if (index < 0) return false;
+        prompts[index] = { ...original, name: name || original.name, prompt: prompt2 || original.prompt };
+      } else {
+        if (!name || !prompt2) return false;
+        prompts.push({ id: `prompt-${Date.now()}`, name, prompt: prompt2 });
+      }
+      return true;
+    });
   }
-  /**
-   * 새 프롬프트 추가
-   */
-  async addNewPrompt() {
-    const name = window.prompt("\uC0C8 \uD504\uB86C\uD504\uD2B8 \uC774\uB984:");
-    if (!name || name.trim().length === 0) return;
-    const promptText = window.prompt("\uD504\uB86C\uD504\uD2B8 \uB0B4\uC6A9:");
-    if (!promptText || promptText.trim().length === 0) return;
-    const newPrompt = {
-      id: `prompt-${Date.now()}`,
-      name: name.trim(),
-      prompt: promptText.trim()
-    };
-    this.plugin.settings.savedPrompts.push(newPrompt);
-    await this.plugin.saveSettings();
-    this.display();
+  // Keep the controls and focus in the settings window, including detached tabs.
+  showEditor(row, title, fields, apply) {
+    var _a, _b;
+    if (!row.isConnected || !this.containerEl.contains(row)) return;
+    (_a = this.editor) == null ? void 0 : _a.remove();
+    const panel = row.ownerDocument.createElement("div");
+    panel.className = "easy-gate-inline-editor";
+    row.after(panel);
+    this.editor = panel;
+    const label = panel.createEl(fields ? "label" : "div", { text: title });
+    const name = fields ? label.createEl("input", { type: "text", value: fields.name }) : null;
+    const body = (fields == null ? void 0 : fields.prompt) !== void 0 ? panel.createEl("label", { text: "\uD504\uB86C\uD504\uD2B8 \uB0B4\uC6A9" }).createEl("textarea") : null;
+    if (body) body.value = (_b = fields == null ? void 0 : fields.prompt) != null ? _b : "";
+    const actions = panel.createDiv();
+    const cancel = actions.createEl("button", { text: "\uCDE8\uC18C", attr: { type: "button" } });
+    const submit = actions.createEl("button", { text: fields ? "\uC800\uC7A5" : "\uC0AD\uC81C", cls: fields ? "mod-cta" : "mod-warning", attr: { type: "button" } });
+    const active = () => this.editor === panel && panel.isConnected && this.containerEl.contains(panel);
+    cancel.addEventListener("click", () => {
+      if (!active()) return;
+      panel.remove();
+      this.editor = void 0;
+    });
+    submit.addEventListener("click", async () => {
+      var _a2, _b2;
+      if (!active() || !apply((_a2 = name == null ? void 0 : name.value.trim()) != null ? _a2 : "", (_b2 = body == null ? void 0 : body.value.trim()) != null ? _b2 : "")) return;
+      panel.remove();
+      await this.plugin.saveSettings();
+      if (this.editor === panel && row.isConnected && this.containerEl.contains(row)) this.display();
+    });
+    panel.addEventListener("keydown", (event) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape" || event.key === "Enter" && event.target === name) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") cancel.click();
+        else if (body) body.focus();
+        else submit.click();
+      }
+    });
+    if (name) name.focus();
+    else cancel.focus();
   }
 };
 
